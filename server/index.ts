@@ -47,7 +47,7 @@ async function main() {
   const webScope = createWebScope(db, { monitors, npm });
   const discovery = createDiscovery(db, monitors, npm, { npmOnly: webScope.npmOnly });
   const notifier = createNotifier(db, monitors);
-  const plazafy = createPlazafyService(db);
+  const plazafy = createPlazafyService();
 
   // Rutas públicas
   app.get('/api/health', (_req, res) => {

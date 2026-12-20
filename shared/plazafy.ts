@@ -1,139 +1,68 @@
 /*
  * Sección Plazafy: lo que el servidor del panel consulta (con caché) y devuelve a la interfaz.
- * Solo cifras y estados: nunca claves ni datos personales de los contactos.
+ * Nunca claves. De los clientes, solo lo que se pinta: los últimos registrados (nombre, email, alta y marcas), sin teléfonos.
  */
 
-/** Estado de cada bloque: sin variables, con error o con datos. */
+/** Estado del bloque: sin variables, con la configuración a medias, con error o con datos. */
 export type PlazafyBlock<T> =
   | { state: 'unconfigured'; missing: string[] }
+  /** Falta algo por activar (en Plazafy o en el stack): no es una avería. */
+  | { state: 'setup'; message: string; checkedAt: number }
   | { state: 'error'; error: string; checkedAt: number }
   | { state: 'ok'; data: T; checkedAt: number; warnings?: string[] };
 
-export interface PlazafyUrlCheck {
-  label: string;
-  url: string;
-  ok: boolean;
-  status: number | null;
-  latencyMs: number | null;
-  /** Dirección final si hubo redirecciones. */
-  finalUrl: string | null;
-  error: string | null;
-}
-
-export interface PlazafyWeb {
-  checks: PlazafyUrlCheck[];
-}
-
-export interface PlazafyAgentPhone {
-  number: string | null;
-  verifiedName: string | null;
-  /** «Test Number»: el número de prueba que da Meta. */
-  isTestNumber: boolean;
-  status: string | null;
-  qualityRating: string | null;
-  nameStatus: string | null;
-  registered: boolean | null;
-}
-
-export interface PlazafyAgentLeads {
-  total: number;
-  needYou: number;
-  welcomeQueued: number;
-  paused: number;
-  /** Conversaciones por estado (nuevo, contactado, conversando, borrador_listo, publicado, baja…). */
-  byState: { state: string; label: string; count: number }[];
-}
-
-export interface PlazafyAgent {
-  health: PlazafyUrlCheck;
-  /** null si no hay usuario y contraseña del panel del agente. */
-  admin:
-    | null
-    | {
-        phone: PlazafyAgentPhone | null;
-        phoneError: string | null;
-        leads: PlazafyAgentLeads | null;
-        leadsError: string | null;
-        emailAlerts: boolean | null;
-        emailAlertsError: string | null;
-      };
-  /** Variables que faltan para la parte de administración. */
-  adminMissing: string[];
-}
-
-export interface PlazafyAdsCampaign {
-  id: string;
+/** Un cliente registrado en plazafy.es. */
+export interface PlazafyClientUser {
+  createdAt: number | null;
   name: string;
-  status: string;
-  effectiveStatus: string;
-  dailyBudget: number | null;
-  /** De dónde sale el presupuesto diario: de la campaña o sumando sus conjuntos de anuncios activos. */
-  budgetSource: 'campaign' | 'adsets' | null;
-  last7d: PlazafyAdsMetrics;
-  today: PlazafyAdsMetrics;
+  email: string | null;
+  /** Por dónde se dio de alta, si Plazafy lo dice: «web», «app», «WhatsApp»… */
+  origin: string | null;
+  /** Su email está en Mailchimp con la etiqueta de los propietarios (formulario de los anuncios de Meta). */
+  fromMeta: boolean;
+  /** Fecha en la que dejó sus datos en el formulario, si Mailchimp la da. */
+  metaAt: number | null;
+  spots: number;
+  chargesEnabled: boolean;
+  bookings: number;
 }
 
-export interface PlazafyAdsMetrics {
-  spend: number;
-  impressions: number;
-  clicks: number;
-  landingPageViews: number;
-  leads: number;
-  registrations: number;
+export interface PlazafyFunnelStep {
+  key: 'meta' | 'registered' | 'spot' | 'charges' | 'booking';
+  label: string;
+  /** De los contactos de Meta; null sin el cruce con Mailchimp. */
+  meta: number | null;
+  /** De todos los clientes (no aplica al primer paso). */
+  total: number | null;
 }
 
-export interface PlazafyAds {
-  account: string;
-  accountName: string | null;
-  currency: string;
-  campaigns: PlazafyAdsCampaign[];
-  totals: { last7d: PlazafyAdsMetrics; today: PlazafyAdsMetrics };
-}
-
-export interface PlazafyMailEmail {
-  id: string;
-  title: string;
-  subject: string | null;
-  status: string | null;
-  position: number | null;
-  sent: number;
-  uniqueOpens: number | null;
-  openRate: number | null;
-  uniqueClicks: number | null;
-  clickRate: number | null;
-}
-
-export interface PlazafyMailchimp {
-  listId: string;
-  listName: string;
-  contacts: number;
-  subscribed: number;
-  unsubscribed: number;
-  cleaned: number;
-  /** Altas de los últimos 7 días (formularios + API). null si Mailchimp no lo ha dado. */
-  added7d: number | null;
-  unsubscribed7d: number | null;
-  openRate: number | null;
-  clickRate: number | null;
-  automations: { id: string; title: string; status: string; sent: number; emails: PlazafyMailEmail[] }[];
-  /** Por qué no hay estadísticas de los correos de la automatización, si no las hay. */
-  automationNote: string | null;
-}
-
-export interface PlazafyTask {
-  id: number;
-  text: string;
-  done: boolean;
-  createdAt: number;
-  doneAt: number | null;
+export interface PlazafyClients {
+  users: number;
+  new7d: number | null;
+  new30d: number | null;
+  spots: number | null;
+  /** Plazas cuyo propietario tiene los cobros activos (las que se ven en la web). */
+  visibleSpots: number | null;
+  bookings: number | null;
+  confirmedBookings: number | null;
+  revenue: number | null;
+  /** Cuentas internas que Plazafy no cuenta (admin, Plazafy Demo). */
+  internalExcluded: number | null;
+  /** Cuándo generó Plazafy el resumen. */
+  generatedAt: number | null;
+  funnel: {
+    /** Si se ha podido cruzar con Mailchimp (y por tanto hay columna «de Meta»). */
+    mailchimp: boolean;
+    /** Por qué no se ha podido cruzar con Mailchimp, si estaba configurado y ha fallado. */
+    metaNote: string | null;
+    steps: PlazafyFunnelStep[];
+  };
+  /** Últimos registrados, el más reciente primero. */
+  recent: PlazafyClientUser[];
 }
 
 export interface PlazafySummary {
-  web: PlazafyBlock<PlazafyWeb>;
-  agent: PlazafyBlock<PlazafyAgent>;
-  ads: PlazafyBlock<PlazafyAds>;
-  mailchimp: PlazafyBlock<PlazafyMailchimp>;
-  tasks: PlazafyTask[];
+  clients: PlazafyBlock<PlazafyClients>;
   /** Minutos que se guardan los datos antes de volver a pedirlos. */
   cacheMinutes: number;
 }

@@ -1,4 +1,4 @@
-import { Activity, AlertTriangle, Bell, Briefcase, CircleParking, Edit2, Globe, Info, KeyRound, LogOut, Network, Save, Send, Settings2, ShieldCheck, X } from 'lucide-react';
+import { Activity, AlertTriangle, Bell, Briefcase, Edit2, Globe, Info, KeyRound, LogOut, Network, Save, Send, Settings2, ShieldCheck, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { cn } from '../lib/utils';
 import type { PanelAlert } from '../lib/status';
@@ -9,14 +9,39 @@ const SUBTITLES: Record<View, string> = {
   clasica: 'Vista esquemática servidores',
   oficina: 'Vista oficina',
   webs: 'Webs y cortes',
-  plazafy: 'Plazafy: web, agente, anuncios y correo',
+  plazafy: 'Plazafy: clientes',
 };
 
-const VIEWS: { value: View; label: string; icon: typeof Network }[] = [
+type MenuIcon = (props: { size?: number; className?: string; 'aria-hidden'?: boolean }) => React.ReactNode;
+
+/**
+ * El icono oficial de Plazafy (la «P» del logo de plazafy.es), teñido con el color del texto
+ * para que se vea como los demás iconos del menú: gris sin elegir, blanco elegido.
+ */
+const PlazafyIcon: MenuIcon = ({ size = 14, className }) => (
+  <span
+    aria-hidden
+    className={cn('inline-block shrink-0 bg-current', className)}
+    style={{
+      width: size,
+      height: size,
+      WebkitMaskImage: 'url(/plazafy-icono.png)',
+      maskImage: 'url(/plazafy-icono.png)',
+      WebkitMaskSize: 'contain',
+      maskSize: 'contain',
+      WebkitMaskRepeat: 'no-repeat',
+      maskRepeat: 'no-repeat',
+      WebkitMaskPosition: 'center',
+      maskPosition: 'center',
+    }}
+  />
+);
+
+const VIEWS: { value: View; label: string; icon: MenuIcon }[] = [
   { value: 'clasica', label: 'Clásica', icon: Network },
   { value: 'oficina', label: 'Oficina', icon: Briefcase },
   { value: 'webs', label: 'Webs', icon: Globe },
-  { value: 'plazafy', label: 'Plazafy', icon: CircleParking },
+  { value: 'plazafy', label: 'Plazafy', icon: PlazafyIcon },
 ];
 
 interface HeaderProps {
@@ -71,11 +96,12 @@ export function Header({
           disabled={isEditing && value !== view}
           onClick={() => onViewChange(value)}
           className={cn(
-            'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 max-[400px]:px-2.5',
+            // En móviles estrechos se aprietan los botones para que quepan con su icono; solo por debajo de 350 px se quitan los iconos.
+            'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 max-[430px]:gap-1 max-[430px]:px-2',
             view === value ? 'bg-white/10 text-white' : 'text-[#8e9299] hover:text-white',
           )}
         >
-          <Icon size={14} aria-hidden className="max-[400px]:hidden" />
+          <Icon size={14} aria-hidden className="max-[350px]:hidden" />
           {label}
         </button>
       ))}
