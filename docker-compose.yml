@@ -17,6 +17,13 @@ services:
       PORTAINER_TOKEN: ${PORTAINER_TOKEN:-}
       OFFLINE_AFTER_MINUTES: ${OFFLINE_AFTER_MINUTES:-5}
       HISTORY_DAYS: ${HISTORY_DAYS:-30}
+      # Sección Plazafy (opcional: cada bloque sin sus variables sale como «Sin configurar»).
+      AGENTE_ADMIN_USER: ${AGENTE_ADMIN_USER:-}
+      AGENTE_ADMIN_PASSWORD: ${AGENTE_ADMIN_PASSWORD:-}
+      META_ADS_TOKEN: ${META_ADS_TOKEN:-}
+      MAILCHIMP_API_KEY: ${MAILCHIMP_API_KEY:-}
+      MAILCHIMP_SERVER: ${MAILCHIMP_SERVER:-}
+      MAILCHIMP_LIST_ID: ${MAILCHIMP_LIST_ID:-}
     volumes:
       - panel-data:/app/data
 

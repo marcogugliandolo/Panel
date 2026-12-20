@@ -10,13 +10,14 @@ import { RECEPTION_KEY, type SceneNetDevice } from './office/scene';
 import { SecurityDialog } from './SecurityDialog';
 import { TelegramDialog } from './TelegramDialog';
 import { WebsView } from './webs/WebsView';
+import { PlazafyView } from './plazafy/PlazafyView';
 import { ServerDrawer } from './server/ServerDrawer';
 import { TopologyCanvas } from './topology/TopologyCanvas';
 import { Spinner, useToast } from './ui';
 
 /** Fecha local AAAA-MM-DD: los avisos ocultos vuelven al día siguiente. */
 const localDay = () => new Date().toLocaleDateString('sv-SE');
-const VIEWS: View[] = ['clasica', 'oficina', 'webs'];
+const VIEWS: View[] = ['clasica', 'oficina', 'webs', 'plazafy'];
 
 export function Dashboard({ session, onLogout }: { session: Session; onLogout: () => void }) {
   const [storedView, setView] = useStoredState<View | 'edificio'>('panel:vista', 'clasica');
@@ -165,6 +166,7 @@ export function Dashboard({ session, onLogout }: { session: Session; onLogout: (
             )}
           </>
         )}
+        {view === 'plazafy' && <PlazafyView now={now} />}
         {/* La oficina sigue viva en segundo plano para no perder el registro ni las animaciones. */}
         {view === 'webs' && (
           <WebsView

@@ -1,20 +1,22 @@
-import { Activity, AlertTriangle, Bell, Briefcase, Edit2, Globe, Info, KeyRound, LogOut, Network, Save, Send, Settings2, ShieldCheck, X } from 'lucide-react';
+import { Activity, AlertTriangle, Bell, Briefcase, CircleParking, Edit2, Globe, Info, KeyRound, LogOut, Network, Save, Send, Settings2, ShieldCheck, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { cn } from '../lib/utils';
 import type { PanelAlert } from '../lib/status';
 
-export type View = 'clasica' | 'oficina' | 'webs';
+export type View = 'clasica' | 'oficina' | 'webs' | 'plazafy';
 
 const SUBTITLES: Record<View, string> = {
   clasica: 'Vista esquemática servidores',
   oficina: 'Vista oficina',
   webs: 'Webs y cortes',
+  plazafy: 'Plazafy: web, agente, anuncios y correo',
 };
 
 const VIEWS: { value: View; label: string; icon: typeof Network }[] = [
   { value: 'clasica', label: 'Clásica', icon: Network },
   { value: 'oficina', label: 'Oficina', icon: Briefcase },
   { value: 'webs', label: 'Webs', icon: Globe },
+  { value: 'plazafy', label: 'Plazafy', icon: CircleParking },
 ];
 
 interface HeaderProps {
@@ -69,11 +71,11 @@ export function Header({
           disabled={isEditing && value !== view}
           onClick={() => onViewChange(value)}
           className={cn(
-            'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+            'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 max-[400px]:px-2.5',
             view === value ? 'bg-white/10 text-white' : 'text-[#8e9299] hover:text-white',
           )}
         >
-          <Icon size={14} aria-hidden />
+          <Icon size={14} aria-hidden className="max-[400px]:hidden" />
           {label}
         </button>
       ))}

@@ -36,4 +36,27 @@ export const config = {
 
   // Proxies de confianza para X-Forwarded-For / X-Forwarded-Proto (Nginx Proxy Manager, Traefik…).
   trustProxy: process.env.TRUST_PROXY || 'loopback, linklocal, uniquelocal',
+
+  // Sección Plazafy. Todo opcional: cada bloque sin sus variables sale como «Sin configurar».
+  plazafy: {
+    cacheMs: positiveNumber('PLAZAFY_CACHE_MINUTES', 10) * 60_000,
+    webUrl: (process.env.PLAZAFY_WEB_URL || 'https://plazafy.es').trim().replace(/\/+$/, ''),
+    agentUrl: (process.env.AGENTE_URL || 'https://agente.plazafy.es').trim().replace(/\/+$/, ''),
+    agentUser: (process.env.AGENTE_ADMIN_USER || '').trim(),
+    agentPassword: process.env.AGENTE_ADMIN_PASSWORD || '',
+    metaToken: (process.env.META_ADS_TOKEN || '').trim(),
+    metaAccount: normalizeAdAccount(process.env.META_ADS_ACCOUNT || 'act_1582138353919717'),
+    metaAppSecret: (process.env.META_APP_SECRET || '').trim(),
+    metaApiVersion: (process.env.META_API_VERSION || 'v23.0').trim(),
+    mailchimpKey: (process.env.MAILCHIMP_API_KEY || '').trim(),
+    // Si no se pone, se saca del final de la clave (…-us15).
+    mailchimpServer: (process.env.MAILCHIMP_SERVER || (process.env.MAILCHIMP_API_KEY || '').trim().split('-')[1] || '').trim().toLowerCase(),
+    mailchimpListId: (process.env.MAILCHIMP_LIST_ID || '').trim(),
+    mailchimpListName: (process.env.MAILCHIMP_LIST_NAME || 'Alojamiento plazas de garaje').trim(),
+  },
 };
+
+function normalizeAdAccount(value: string): string {
+  const id = value.trim().replace(/^act_/, '');
+  return /^\d+$/.test(id) ? `act_${id}` : 'act_1582138353919717';
+}

@@ -14,6 +14,7 @@ import type {
   WebIncident,
   WebTraffic,
 } from '../shared/types';
+import type { PlazafySummary, PlazafyTask } from '../shared/plazafy';
 
 export class ApiError extends Error {
   constructor(
@@ -276,4 +277,10 @@ export const api = {
   webTraffic: (id: number, range: HistoryRange) => request<WebTraffic>(`/monitors/${id}/traffic?range=${range}`),
   monitorHistory: (id: number, range: HistoryRange) =>
     request<MonitorHistory & { bucketMs: number }>(`/monitors/${id}/history?range=${range}`),
+
+  plazafy: (refresh = false) => request<PlazafySummary>(`/plazafy${refresh ? '?refresh=1' : ''}`),
+  plazafyTaskAdd: (text: string) => request<PlazafyTask[]>('/plazafy/tasks', { method: 'POST', body: { text } }),
+  plazafyTaskUpdate: (id: number, changes: { done?: boolean; text?: string }) =>
+    request<PlazafyTask[]>(`/plazafy/tasks/${id}`, { method: 'PUT', body: changes }),
+  plazafyTaskRemove: (id: number) => request<PlazafyTask[]>(`/plazafy/tasks/${id}`, { method: 'DELETE' }),
 };

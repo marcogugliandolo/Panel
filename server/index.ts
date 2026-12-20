@@ -12,6 +12,7 @@ import { createDiagnoser } from './diagnose';
 import { createDiscovery } from './discovery';
 import { createWebScope } from './webScope';
 import { createPortainerScan } from './portainerScan';
+import { createPlazafyService } from './plazafy';
 import { createLayoutRouter } from './routes/layout';
 import { createPortainerRouter } from './routes/portainer';
 import { createIngestHandler, createStatsRouter } from './routes/stats';
@@ -46,6 +47,7 @@ async function main() {
   const webScope = createWebScope(db, { monitors, npm });
   const discovery = createDiscovery(db, monitors, npm, { npmOnly: webScope.npmOnly });
   const notifier = createNotifier(db, monitors);
+  const plazafy = createPlazafyService(db);
 
   // Rutas públicas
   app.get('/api/health', (_req, res) => {
@@ -65,6 +67,8 @@ async function main() {
   app.use('/api/discovery', discovery.router);
   app.use('/api/webs/scope', webScope.router);
   app.use('/api/monitors', monitors.router);
+  // Sección Plazafy: detrás de la misma sesión que el resto (las claves de las APIs nunca salen del servidor).
+  app.use('/api/plazafy', plazafy.router);
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'Ruta no encontrada' });
   });
