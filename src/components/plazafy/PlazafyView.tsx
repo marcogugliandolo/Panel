@@ -1,5 +1,5 @@
-import { AlertTriangle, ChevronRight, ExternalLink, Megaphone, RefreshCw, Settings2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { AlertTriangle, ChevronLeft, ChevronRight, ExternalLink, Maximize2, Megaphone, RefreshCw, Settings2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PlazafyAd, PlazafyAds, PlazafyAdsMetrics, PlazafyBlock, PlazafyClientUser, PlazafyClients } from '../../../shared/plazafy';
 import type { Monitor } from '../../../shared/types';
 import { api } from '../../api';
@@ -715,13 +715,26 @@ function groupByCampaign(ads: PlazafyAd[]): AdGroup[] {
 }
 
 function AdsBlock({ block, clients }: { block: PlazafyBlock<PlazafyAds>; clients: PlazafyClients | null }) {
+  const [viewing, setViewing] = useState<string | null>(null);
   if (block.state !== 'ok') return <BlockNotice block={block} missingHint={ADS_HINT} />;
 
   const a = block.data;
   const money = currencyFormat(a.currency);
   const groups = groupByCampaign(a.ads);
+  // El visor recorre los anuncios con imagen en el mismo orden en que se ven.
+  const withImage = groups.flatMap((g) => g.ads).filter((ad) => ad.hasImage);
+  const viewIndex = viewing ? withImage.findIndex((ad) => ad.id === viewing) : -1;
   return (
     <div className="space-y-4">
+      {viewIndex >= 0 && (
+        <AdViewer
+          ads={withImage}
+          index={viewIndex}
+          money={money}
+          onMove={(i) => setViewing(withImage[i]?.id ?? null)}
+          onClose={() => setViewing(null)}
+        />
+      )}
       <FigureStrip figures={adFigures(a, money)} className="grid-cols-2 sm:grid-cols-4" />
 
       <AdsVsClients ads={a} clients={clients} />
@@ -740,7 +753,7 @@ function AdsBlock({ block, clients }: { block: PlazafyBlock<PlazafyAds>; clients
             </header>
             <ul className="grid gap-2 p-2.5 sm:p-3 lg:grid-cols-2">
               {g.ads.map((ad) => (
-                <AdItem key={ad.id} ad={ad} money={money} />
+                <AdItem key={ad.id} ad={ad} money={money} onOpen={() => setViewing(ad.id)} />
               ))}
             </ul>
           </section>
@@ -756,23 +769,35 @@ function AdsBlock({ block, clients }: { block: PlazafyBlock<PlazafyAds>; clients
   );
 }
 
-function AdItem({ ad, money }: { ad: PlazafyAd; money: Intl.NumberFormat }) {
+function AdItem({ ad, money, onOpen }: { ad: PlazafyAd; money: Intl.NumberFormat; onOpen: () => void }) {
   const [imageFailed, setImageFailed] = useState(false);
   const state = AD_STATE[ad.state];
   const w = ad.last7d;
   const silent = ad.state === 'active' && w.impressions === 0 && ad.today.impressions === 0;
   const dest = destination(ad);
   const perVisit = w.landingPageViews ? money.format(w.spend / w.landingPageViews) : null;
+  const canOpen = ad.hasImage && !imageFailed;
   return (
-    <li className="flex min-w-0 gap-3 rounded-lg border border-line bg-bg/60 p-2.5">
-      {ad.hasImage && !imageFailed ? (
-        <img
-          src={`/api/plazafy/ads/${ad.id}/image`}
-          alt={`Imagen del anuncio ${ad.name}`}
-          loading="lazy"
-          onError={() => setImageFailed(true)}
-          className="h-[100px] w-[80px] shrink-0 rounded-md bg-white/[0.04] object-cover"
-        />
+    <li
+      className={cn('flex min-w-0 gap-3 rounded-lg border border-line bg-bg/60 p-2.5', canOpen && 'cursor-zoom-in transition-colors hover:border-line-strong')}
+      onClick={(event) => {
+        // Los enlaces de la tarjeta (destino y Meta) siguen funcionando como siempre.
+        if (canOpen && !(event.target as HTMLElement).closest('a,button')) onOpen();
+      }}
+    >
+      {canOpen ? (
+        <button type="button" onClick={onOpen} className="group relative shrink-0 rounded-md" aria-label={`Ver en grande la imagen de ${ad.name}`}>
+          <img
+            src={`/api/plazafy/ads/${ad.id}/image`}
+            alt=""
+            loading="lazy"
+            onError={() => setImageFailed(true)}
+            className="h-[100px] w-[80px] rounded-md bg-white/[0.04] object-cover"
+          />
+          <span className="absolute right-1 bottom-1 flex size-5 items-center justify-center rounded bg-black/60 text-white/90 transition-colors group-hover:bg-black/80" aria-hidden>
+            <Maximize2 size={11} />
+          </span>
+        </button>
       ) : (
         <div className="flex h-[100px] w-[80px] shrink-0 items-center justify-center rounded-md border border-dashed border-line text-ink-3" aria-hidden>
           <Megaphone size={18} />
@@ -829,6 +854,128 @@ function AdItem({ ad, money }: { ad: PlazafyAd; money: Intl.NumberFormat }) {
         </div>
       </div>
     </li>
+  );
+}
+
+/** La imagen del anuncio a pantalla completa, con su texto. Flechas o deslizar para pasar de anuncio. */
+function AdViewer({
+  ads,
+  index,
+  money,
+  onMove,
+  onClose,
+}: {
+  ads: PlazafyAd[];
+  index: number;
+  money: Intl.NumberFormat;
+  onMove: (index: number) => void;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const touchX = useRef<number | null>(null);
+  const [failed, setFailed] = useState(false);
+  const ad = ads[index];
+  const prev = index > 0 ? index - 1 : null;
+  const next = index < ads.length - 1 ? index + 1 : null;
+
+  useEffect(() => {
+    const dialog = ref.current;
+    if (dialog && !dialog.open) dialog.showModal();
+  }, []);
+  useEffect(() => setFailed(false), [ad.id]);
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key === 'ArrowLeft' && prev !== null) onMove(prev);
+      if (event.key === 'ArrowRight' && next !== null) onMove(next);
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [prev, next, onMove]);
+
+  const state = AD_STATE[ad.state];
+  const navButton = 'flex size-10 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20 disabled:opacity-0';
+  return (
+    <dialog
+      ref={ref}
+      aria-label={`Anuncio ${ad.name}`}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+      className="m-0 h-dvh max-h-none w-screen max-w-none bg-black p-0 text-white backdrop:bg-black"
+    >
+      <div
+        className="flex h-full flex-col"
+        onClick={(event) => {
+          if (event.target === event.currentTarget) onClose();
+        }}
+        onTouchStart={(event) => {
+          touchX.current = event.touches[0]?.clientX ?? null;
+        }}
+        onTouchEnd={(event) => {
+          const start = touchX.current;
+          const end = event.changedTouches[0]?.clientX;
+          touchX.current = null;
+          if (start === null || end === undefined || Math.abs(end - start) < 50) return;
+          if (end < start && next !== null) onMove(next);
+          if (end > start && prev !== null) onMove(prev);
+        }}
+      >
+        <header className="flex items-center gap-3 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2">
+          <p className="min-w-0 flex-1 truncate text-[13px] font-medium">{shortName(ad.name)}</p>
+          {ads.length > 1 && (
+            <span className="shrink-0 font-mono text-[12px] text-white/60 tabular-nums">
+              {index + 1} / {ads.length}
+            </span>
+          )}
+          <button type="button" onClick={onClose} className="flex size-9 shrink-0 items-center justify-center rounded-full bg-white/10 hover:bg-white/20" aria-label="Cerrar">
+            <X size={18} />
+          </button>
+        </header>
+
+        <div
+          className="relative flex min-h-0 flex-1 items-center justify-center px-3 sm:px-16"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) onClose();
+          }}
+        >
+          {failed ? (
+            <p className="text-[13px] text-white/60">No se ha podido cargar la imagen.</p>
+          ) : (
+            <img
+              key={ad.id}
+              src={`/api/plazafy/ads/${ad.id}/image`}
+              alt={ad.title ? `Imagen del anuncio: ${ad.title}` : `Imagen del anuncio ${ad.name}`}
+              onError={() => setFailed(true)}
+              className="max-h-full max-w-full rounded-lg object-contain shadow-2xl"
+            />
+          )}
+          <button type="button" className={cn(navButton, 'absolute left-3 max-sm:hidden')} disabled={prev === null} onClick={() => prev !== null && onMove(prev)} aria-label="Anuncio anterior">
+            <ChevronLeft size={20} />
+          </button>
+          <button type="button" className={cn(navButton, 'absolute right-3 max-sm:hidden')} disabled={next === null} onClick={() => next !== null && onMove(next)} aria-label="Anuncio siguiente">
+            <ChevronRight size={20} />
+          </button>
+        </div>
+
+        <footer className="mx-auto w-full max-w-2xl space-y-1.5 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-white/60">
+            <Chip tone={state.tone}>{state.label}</Chip>
+            <span className="font-mono tabular-nums">
+              7 días: {money.format(ad.last7d.spend)} · {ad.last7d.leads ? count(ad.last7d.leads, 'contacto', 'contactos') : count(ad.last7d.landingPageViews, 'visita', 'visitas')}
+            </span>
+            <a href={`${ADS_MANAGER}?selected_ad_ids=${encodeURIComponent(ad.id)}`} target="_blank" rel="noreferrer" className="ml-auto inline-flex items-center gap-1 hover:text-white">
+              Abrir en Meta <ExternalLink size={11} aria-hidden />
+            </a>
+          </div>
+          {ad.title && <p className="text-[14px] font-semibold">{ad.title}</p>}
+          {ad.body && <p className="scrollbar-thin max-h-24 overflow-y-auto text-[13px] leading-relaxed whitespace-pre-line text-white/80">{ad.body}</p>}
+        </footer>
+      </div>
+    </dialog>
   );
 }
 
