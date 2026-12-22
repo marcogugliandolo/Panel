@@ -69,6 +69,7 @@ services:
       - MAILCHIMP_API_KEY=${MAILCHIMP_API_KEY}
       - MAILCHIMP_SERVER=${MAILCHIMP_SERVER}
       - MAILCHIMP_LIST_ID=${MAILCHIMP_LIST_ID}
+      - META_ADS_TOKEN=${META_ADS_TOKEN}
     restart: always
     command: >
       /bin/sh -c "
@@ -107,6 +108,9 @@ Los valores de `${...}` se rellenan en la sección **Environment variables** del
 | `MAILCHIMP_API_KEY` / `MAILCHIMP_SERVER` | vacío | Opcional: clave API de Mailchimp (**Perfil › Extras › Claves API**) y su servidor (lo que va tras el guion de la clave, p. ej. `us15`; si no se pone, se saca de la clave). Solo se usa para saber qué clientes llegaron por los anuncios de Meta. |
 | `MAILCHIMP_LIST_ID` / `MAILCHIMP_LIST_NAME` | vacío / `Alojamiento plazas de garaje` | Lista de Mailchimp: por su id o, si no, por su nombre. |
 | `MAILCHIMP_OWNERS_TAG` | `Propietarios` | Etiqueta de Mailchimp de los que dejaron sus datos en el formulario de los anuncios de Meta. |
+| `META_ADS_TOKEN` | vacío | Opcional: token de solo lectura de Meta para el bloque «Anuncios publicados» (cada anuncio con su imagen, su estado y lo que ha hecho hoy y en 7 días). Créalo en el **Business Manager › Usuarios del sistema**: un usuario del sistema con acceso a la cuenta de anuncios y un token con el permiso `ads_read` (no caduca). Las imágenes las pide el servidor del panel: el navegador nunca ve el token. |
+| `META_ADS_ACCOUNT` | `act_1582138353919717` | Cuenta de anuncios de Meta (con o sin `act_`). |
+| `META_APP_SECRET` / `META_API_VERSION` | vacío / `v23.0` | Opcionales: secreto de la app si exige `appsecret_proof`, y versión de la API Graph. |
 | `PLAZAFY_CACHE_MINUTES` | `10` | Minutos que se guardan en memoria los datos de la sección Plazafy antes de volver a pedirlos. |
 
 Con `PORTAINER_URL` y `PORTAINER_TOKEN` configurados, vincula cada servidor con su entorno de Portainer desde **Editar esquema → editar nodo**, o desde la pestaña **Contenedores** del servidor.

@@ -1,6 +1,6 @@
 import { AlertTriangle, ChevronRight, ExternalLink, Megaphone, RefreshCw, Settings2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import type { PlazafyBlock, PlazafyClientUser, PlazafyClients } from '../../../shared/plazafy';
+import type { PlazafyAd, PlazafyAds, PlazafyBlock, PlazafyClientUser, PlazafyClients } from '../../../shared/plazafy';
 import type { Monitor } from '../../../shared/types';
 import { api } from '../../api';
 import { formatPercent, timeAgo } from '../../lib/format';
@@ -38,6 +38,9 @@ function day(timestamp: number | null, now: number): string {
     ...(date.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}),
   });
 }
+
+/** «1 contacto», «3 contactos». */
+const count = (n: number, one: string, many: string) => `${num(n)} ${n === 1 ? one : many}`;
 
 const shortDay = (timestamp: number) => new Date(timestamp).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' });
 
@@ -98,6 +101,8 @@ export function PlazafyView({ now, monitors, onOpenWeb }: { now: number; monitor
         <StatusPanel monitors={monitors} block={block} onOpenWeb={onOpenWeb} />
 
         {!block ? query.error ? <ErrorBox message={query.error} /> : <Spinner label="Consultando Plazafy" /> : <ClientsBlock block={block} now={now} />}
+
+        {query.data?.ads && <AdsBlock block={query.data.ads} clients={block?.state === 'ok' ? block.data : null} />}
       </div>
     </div>
   );
@@ -121,8 +126,8 @@ function ClientsBlock({ block, now }: { block: PlazafyBlock<PlazafyClients>; now
         <Stat label="Usuarios" value={num(c.users)} />
         <Stat label="Nuevos 7 días" value={num(c.new7d)} tone={c.new7d ? 'ok' : undefined} />
         <Stat label="Nuevos 30 días" value={num(c.new30d)} />
-        <Stat label="Plazas" value={num(c.spots)} hint={c.visibleSpots !== null ? `${num(c.visibleSpots)} visibles` : undefined} />
-        <Stat label="Reservas" value={num(c.bookings)} hint={c.confirmedBookings !== null ? `${num(c.confirmedBookings)} confirmadas` : undefined} />
+        <Stat label="Plazas" value={num(c.spots)} hint={c.visibleSpots !== null ? count(c.visibleSpots, 'visible', 'visibles') : undefined} />
+        <Stat label="Reservas" value={num(c.bookings)} hint={c.confirmedBookings !== null ? count(c.confirmedBookings, 'confirmada', 'confirmadas') : undefined} />
         <Stat label="Ingresos" value={euros(c.revenue)} />
       </div>
 
@@ -140,6 +145,13 @@ function ClientsBlock({ block, now }: { block: PlazafyBlock<PlazafyClients>; now
         </Panel>
 
         <Panel title="Últimos registrados" subtitle={c.recent.length ? `Los ${c.recent.length} más recientes` : undefined}>
+          {c.progress && (
+            <div className="mb-3 flex flex-wrap gap-1.5" aria-label="Cómo van los clientes">
+              <Chip tone={c.progress.today ? 'ok' : 'idle'}>Hoy: {num(c.progress.today)}</Chip>
+              <Chip tone={c.progress.withoutSpot ? 'warn' : 'idle'}>Sin plaza: {num(c.progress.withoutSpot)}</Chip>
+              <Chip tone={c.progress.withoutCharges ? 'warn' : 'idle'}>Plaza sin cobros: {num(c.progress.withoutCharges)}</Chip>
+            </div>
+          )}
           {c.recent.length === 0 ? (
             <p className="rounded-lg border border-dashed border-line px-4 py-5 text-center text-[13px] text-ink-3">Todavía no hay clientes registrados.</p>
           ) : (
@@ -321,7 +333,11 @@ function Chip({ children, tone, className }: { children: React.ReactNode; tone?:
         'inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] whitespace-nowrap',
         tone === 'ok'
           ? 'border-ok/25 bg-ok/[0.07] text-ok'
-          : tone === 'info'
+          : tone === 'warn'
+            ? 'border-warn/25 bg-warn/[0.07] text-warn'
+            : tone === 'bad'
+              ? 'border-bad/25 bg-bad/[0.07] text-bad'
+              : tone === 'info'
             ? 'border-info/30 bg-info/[0.08] text-info'
             : tone === 'idle'
               ? 'border-line text-ink-3'
@@ -334,9 +350,19 @@ function Chip({ children, tone, className }: { children: React.ReactNode; tone?:
   );
 }
 
+/** Siguiente paso que le falta a un cliente (o null si ya tiene reservas). */
+function nextStep(client: PlazafyClientUser): { text: string; tone: 'warn' | 'idle' } | null {
+  if (client.spots === 0) return { text: 'Le falta publicar su plaza', tone: 'warn' };
+  if (!client.chargesEnabled) return { text: 'Le falta activar los cobros: su plaza aún no se ve', tone: 'warn' };
+  if (client.bookings === 0) return { text: 'Plaza visible, esperando su primera reserva', tone: 'idle' };
+  return null;
+}
+
 function ClientItem({ client, now }: { client: PlazafyClientUser; now: number }) {
+  const isNew = client.createdAt !== null && now - client.createdAt < 86_400_000;
+  const next = nextStep(client);
   return (
-    <li className="min-w-0 rounded-lg border border-line bg-bg/60 px-3 py-2.5">
+    <li className={cn('min-w-0 rounded-lg border bg-bg/60 px-3 py-2.5', isNew ? 'border-ok/40' : 'border-line')}>
       <div className="flex min-w-0 items-baseline justify-between gap-2">
         <p className="truncate text-[13px] font-medium text-ink" title={client.name}>
           {client.name}
@@ -361,6 +387,149 @@ function ClientItem({ client, now }: { client: PlazafyClientUser; now: number })
         {client.spots > 0 ? <Chip>{client.spots === 1 ? '1 plaza' : `${num(client.spots)} plazas`}</Chip> : <Chip tone="idle">Sin plaza</Chip>}
         {client.chargesEnabled ? <Chip tone="ok">Cobros activos</Chip> : <Chip tone="idle">Sin cobros</Chip>}
         {client.bookings > 0 && <Chip tone="ok">{client.bookings === 1 ? '1 reserva' : `${num(client.bookings)} reservas`}</Chip>}
+        {isNew && <Chip tone="ok">Nuevo</Chip>}
+      </div>
+      {next && <p className={cn('mt-1.5 text-[11px] leading-4', next.tone === 'warn' ? 'text-warn' : 'text-ink-3')}>{next.text}</p>}
+    </li>
+  );
+}
+
+// ---------------------------------------------------------------- Anuncios de Meta
+
+const AD_STATE: Record<PlazafyAd['state'], { label: string; tone: Tone | 'info' }> = {
+  active: { label: 'Activo', tone: 'ok' },
+  review: { label: 'En revisión', tone: 'info' },
+  issues: { label: 'Con problemas', tone: 'warn' },
+  rejected: { label: 'Rechazado', tone: 'bad' },
+};
+
+const ADS_MANAGER = 'https://adsmanager.facebook.com/adsmanager/manage/ads';
+
+function AdsBlock({ block, clients }: { block: PlazafyBlock<PlazafyAds>; clients: PlazafyClients | null }) {
+  if (block.state === 'unconfigured') {
+    return (
+      <Panel title="Anuncios publicados">
+        <SetupBox title="Sin configurar · falta META_ADS_TOKEN">
+          En el Business Manager de Meta, crea un usuario del sistema con acceso de solo lectura a la cuenta de anuncios de Plazafy, genera su
+          token con el permiso ads_read y ponlo como META_ADS_TOKEN en el stack del panel en Portainer.
+        </SetupBox>
+      </Panel>
+    );
+  }
+  if (block.state === 'setup') {
+    return (
+      <Panel title="Anuncios publicados">
+        <SetupBox title="Aún sin datos de Meta">{block.message}</SetupBox>
+      </Panel>
+    );
+  }
+  if (block.state === 'error') {
+    return (
+      <Panel title="Anuncios publicados">
+        <ErrorBox message={block.error} />
+      </Panel>
+    );
+  }
+
+  const a = block.data;
+  const money = new Intl.NumberFormat('es-ES', { style: 'currency', currency: a.currency || 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const visits7d = a.totals.last7d.landingPageViews;
+  const registered7d = clients?.new7d ?? null;
+  const perRegistration = registered7d && visits7d ? Math.round(visits7d / registered7d) : null;
+  const subtitle = [`${a.ads.length === 1 ? '1 publicado' : `${num(a.ads.length)} publicados`}`, a.paused ? `${num(a.paused)} en pausa` : null].filter(Boolean).join(' · ');
+
+  return (
+    <Panel title="Anuncios publicados" subtitle={subtitle}>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <Stat label="Gasto hoy" value={money.format(a.totals.today.spend)} />
+        <Stat label="Visitas hoy" value={num(a.totals.today.landingPageViews)} hint={a.totals.today.leads ? count(a.totals.today.leads, 'contacto', 'contactos') : undefined} />
+        <Stat label="Gasto 7 días" value={money.format(a.totals.last7d.spend)} />
+        <Stat
+          label="Visitas 7 días"
+          value={num(visits7d)}
+          hint={a.totals.last7d.leads ? count(a.totals.last7d.leads, 'contacto', 'contactos') : visits7d ? `${money.format(a.totals.last7d.spend / visits7d)}/visita` : undefined}
+        />
+      </div>
+
+      {registered7d !== null && (
+        <p className="mt-3 rounded-lg border border-line bg-bg/60 px-3 py-2 text-[12px] leading-relaxed text-ink-2">
+          En 7 días: <span className="font-mono text-ink">{num(visits7d)}</span> visitas a la web desde los anuncios y{' '}
+          <span className="font-mono text-ink">{num(registered7d)}</span> {registered7d === 1 ? 'registrado' : 'registrados'} en Plazafy
+          {perRegistration ? <span className="text-ink-3"> (uno por cada {num(perRegistration)} visitas)</span> : null}.
+          <span className="block text-ink-3">Los registros cuentan todas las altas, vengan o no de un anuncio.</span>
+        </p>
+      )}
+
+      {a.ads.length === 0 ? (
+        <p className="mt-3 rounded-lg border border-dashed border-line px-4 py-5 text-center text-[13px] text-ink-3">No hay ningún anuncio publicado ahora mismo.</p>
+      ) : (
+        <ul className="mt-3 grid gap-2 sm:grid-cols-2">
+          {a.ads.map((ad) => (
+            <AdItem key={ad.id} ad={ad} money={money} />
+          ))}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
+function AdItem({ ad, money }: { ad: PlazafyAd; money: Intl.NumberFormat }) {
+  const [imageFailed, setImageFailed] = useState(false);
+  const state = AD_STATE[ad.state];
+  const w = ad.last7d;
+  const silent = ad.state === 'active' && w.impressions === 0 && ad.today.impressions === 0;
+  const where = [ad.adset, ad.campaign].filter(Boolean).join(' · ');
+  const link = ad.link ? ad.link.replace(/^https?:\/\//, '') : null;
+  return (
+    <li className="flex min-w-0 gap-3 rounded-lg border border-line bg-bg/60 p-2.5">
+      {ad.hasImage && !imageFailed ? (
+        <img
+          src={`/api/plazafy/ads/${ad.id}/image`}
+          alt={`Imagen del anuncio ${ad.name}`}
+          loading="lazy"
+          onError={() => setImageFailed(true)}
+          className="h-[100px] w-[80px] shrink-0 rounded-md bg-white/[0.04] object-cover"
+        />
+      ) : (
+        <div className="flex h-[100px] w-[80px] shrink-0 items-center justify-center rounded-md border border-dashed border-line text-ink-3" aria-hidden>
+          <Megaphone size={18} />
+        </div>
+      )}
+      <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 items-start justify-between gap-2">
+          <p className="min-w-0 text-[13px] leading-5 font-medium break-words text-ink">{ad.name}</p>
+          <Chip tone={state.tone} className="shrink-0">
+            {state.label}
+          </Chip>
+        </div>
+        {where && <p className="truncate text-[11px] text-ink-3" title={where}>{where}</p>}
+        {ad.title && <p className="mt-0.5 truncate text-[12px] text-ink-2" title={ad.title}>«{ad.title}»</p>}
+        <div className="mt-1.5 space-y-0.5 font-mono text-[11px] text-ink-2 tabular-nums">
+          <p>
+            <span className="text-ink-3">Hoy</span> {money.format(ad.today.spend)} · {count(ad.today.landingPageViews, 'visita', 'visitas')}
+            {ad.today.leads ? ` · ${count(ad.today.leads, 'contacto', 'contactos')}` : ''}
+          </p>
+          <p>
+            <span className="text-ink-3">7 días</span> {money.format(w.spend)} · {count(w.landingPageViews, 'visita', 'visitas')}
+            {w.leads ? ` · ${count(w.leads, 'contacto', 'contactos')}` : w.landingPageViews ? ` · ${money.format(w.spend / w.landingPageViews)}/visita` : ''}
+          </p>
+        </div>
+        {silent && <p className="mt-1 text-[11px] text-ink-3">Aprobado, aún sin mostrarse.</p>}
+        <div className="mt-1 flex min-w-0 items-center gap-3 text-[11px]">
+          {link && (
+            <a href={ad.link!} target="_blank" rel="noreferrer" className="min-w-0 truncate text-ink-3 hover:text-ink-2" title={ad.link!}>
+              {link}
+            </a>
+          )}
+          <a
+            href={`${ADS_MANAGER}?selected_ad_ids=${encodeURIComponent(ad.id)}`}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex shrink-0 items-center gap-1 text-ink-3 hover:text-ink-2"
+          >
+            Meta <ExternalLink size={10} aria-hidden />
+          </a>
+        </div>
       </div>
     </li>
   );

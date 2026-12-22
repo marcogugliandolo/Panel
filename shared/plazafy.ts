@@ -61,10 +61,64 @@ export interface PlazafyClients {
   };
   /** Últimos registrados, el más reciente primero. */
   recent: PlazafyClientUser[];
+  /** Cómo van los clientes (sin las cuentas propias ni de prueba). */
+  progress: {
+    /** Registrados desde las 00:00 (hora del servidor del panel). */
+    today: number;
+    /** Registrados que aún no han publicado ninguna plaza. */
+    withoutSpot: number;
+    /** Con plaza, pero sin los cobros activos: su plaza no se ve en la web. */
+    withoutCharges: number;
+  };
+}
+
+/** Cifras de un anuncio (o de todos) en un periodo. */
+export interface PlazafyAdsMetrics {
+  spend: number;
+  impressions: number;
+  /** Clics en el enlace. */
+  clicks: number;
+  /** Visitas a la web que llegaron a cargar. */
+  landingPageViews: number;
+  /** Contactos del formulario de Meta. */
+  leads: number;
+}
+
+/** Estado de un anuncio, ya traducido: publicado y saliendo, en revisión, con problemas, rechazado… */
+export type PlazafyAdState = 'active' | 'review' | 'issues' | 'rejected';
+
+/** Un anuncio publicado en Meta (activo o en revisión). */
+export interface PlazafyAd {
+  id: string;
+  name: string;
+  campaign: string | null;
+  adset: string | null;
+  state: PlazafyAdState;
+  /** Estado tal como lo da Meta (ACTIVE, PENDING_REVIEW…). */
+  effectiveStatus: string;
+  title: string | null;
+  body: string | null;
+  /** A dónde lleva el anuncio (sin los parámetros de seguimiento). */
+  link: string | null;
+  /** Si el panel tiene su imagen (se sirve en /api/plazafy/ads/:id/image). */
+  hasImage: boolean;
+  today: PlazafyAdsMetrics;
+  last7d: PlazafyAdsMetrics;
+}
+
+export interface PlazafyAds {
+  currency: string;
+  /** Publicados (activos, en revisión, con problemas o rechazados): primero los activos y los que más gastan. */
+  ads: PlazafyAd[];
+  /** Anuncios en pausa (no se pintan, solo se cuentan). */
+  paused: number;
+  totals: { today: PlazafyAdsMetrics; last7d: PlazafyAdsMetrics };
 }
 
 export interface PlazafySummary {
   clients: PlazafyBlock<PlazafyClients>;
+  /** Anuncios de Meta publicados, con su imagen y lo que han hecho hoy y en 7 días. */
+  ads: PlazafyBlock<PlazafyAds>;
   /** Minutos que se guardan los datos antes de volver a pedirlos. */
   cacheMinutes: number;
 }

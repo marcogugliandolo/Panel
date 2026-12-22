@@ -24,6 +24,9 @@ services:
       MAILCHIMP_API_KEY: ${MAILCHIMP_API_KEY:-}
       MAILCHIMP_SERVER: ${MAILCHIMP_SERVER:-}
       MAILCHIMP_LIST_ID: ${MAILCHIMP_LIST_ID:-}
+      # Opcional: anuncios de Meta publicados, con su imagen (token de solo lectura, permiso ads_read).
+      META_ADS_TOKEN: ${META_ADS_TOKEN:-}
+      META_ADS_ACCOUNT: ${META_ADS_ACCOUNT:-act_1582138353919717}
     volumes:
       - panel-data:/app/data
 

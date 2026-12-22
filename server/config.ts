@@ -5,6 +5,12 @@ function positiveNumber(name: string, fallback: number): number {
   return Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
+/** «1582138353919717» o «act_1582138353919717» → «act_1582138353919717». */
+function normalizeAdAccount(value: string): string {
+  const id = value.trim().replace(/^act_/, '');
+  return /^\d+$/.test(id) ? `act_${id}` : 'act_1582138353919717';
+}
+
 /** «a, B ,c» → ['a', 'b', 'c'] (en minúsculas y sin vacíos). */
 function listOf(value: string): string[] {
   return value
@@ -63,5 +69,11 @@ export const config = {
     mailchimpListName: (process.env.MAILCHIMP_LIST_NAME || 'Alojamiento plazas de garaje').trim(),
     // Etiqueta de los contactos que llegan por el formulario de los anuncios de Meta.
     mailchimpOwnersTag: (process.env.MAILCHIMP_OWNERS_TAG || 'Propietarios').trim(),
+    // Anuncios de Meta, opcional: token de solo lectura (permiso ads_read) de un usuario del sistema.
+    metaToken: (process.env.META_ADS_TOKEN || '').trim(),
+    metaAccount: normalizeAdAccount(process.env.META_ADS_ACCOUNT || 'act_1582138353919717'),
+    // Opcional: si la app de Meta pide «appsecret_proof».
+    metaAppSecret: (process.env.META_APP_SECRET || '').trim(),
+    metaApiVersion: (process.env.META_API_VERSION || 'v23.0').trim(),
   },
 };
