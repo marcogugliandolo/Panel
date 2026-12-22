@@ -1,6 +1,6 @@
 import { AlertTriangle, ChevronRight, ExternalLink, Megaphone, RefreshCw, Settings2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import type { PlazafyAd, PlazafyAds, PlazafyBlock, PlazafyClientUser, PlazafyClients } from '../../../shared/plazafy';
+import type { PlazafyAd, PlazafyAds, PlazafyAdsMetrics, PlazafyBlock, PlazafyClientUser, PlazafyClients } from '../../../shared/plazafy';
 import type { Monitor } from '../../../shared/types';
 import { api } from '../../api';
 import { formatPercent, timeAgo } from '../../lib/format';
@@ -46,12 +46,37 @@ const shortDay = (timestamp: number) => new Date(timestamp).toLocaleDateString('
 
 // ---------------------------------------------------------------- Vista
 
+type Tab = 'resumen' | 'clientes' | 'anuncios';
+const TAB_KEY = 'panel.plazafy.tab';
+
+function savedTab(): Tab {
+  try {
+    const value = localStorage.getItem(TAB_KEY);
+    if (value === 'resumen' || value === 'clientes' || value === 'anuncios') return value;
+  } catch {
+    /* sin almacenamiento: se empieza por el resumen */
+  }
+  return 'resumen';
+}
+
 export function PlazafyView({ now, monitors, onOpenWeb }: { now: number; monitors: Monitor[] | null; onOpenWeb: (id: number) => void }) {
   const query = usePolling(() => api.plazafy(), POLL_MS);
   const [refreshing, setRefreshing] = useState(false);
+  const [tab, setTab] = useState<Tab>(savedTab);
   const toast = useToast();
   const block = query.data?.clients ?? null;
-  const updatedAt = block && block.state !== 'unconfigured' ? block.checkedAt : null;
+  const ads = query.data?.ads ?? null;
+  const clients = block?.state === 'ok' ? block.data : null;
+  const updatedAt = block && block.state !== 'unconfigured' ? block.checkedAt : ads && ads.state !== 'unconfigured' ? ads.checkedAt : null;
+
+  function choose(next: Tab) {
+    setTab(next);
+    try {
+      localStorage.setItem(TAB_KEY, next);
+    } catch {
+      /* no pasa nada si no se guarda */
+    }
+  }
 
   async function refresh() {
     setRefreshing(true);
@@ -64,6 +89,12 @@ export function PlazafyView({ now, monitors, onOpenWeb }: { now: number; monitor
     }
   }
 
+  const tabs: { value: Tab; label: string; badge?: string }[] = [
+    { value: 'resumen', label: 'Resumen' },
+    { value: 'clientes', label: 'Clientes', badge: clients?.progress?.today ? `+${num(clients.progress.today)}` : undefined },
+    { value: 'anuncios', label: 'Anuncios', badge: ads?.state === 'ok' ? num(ads.data.ads.length) : undefined },
+  ];
+
   return (
     <div className="scrollbar-thin h-full overflow-x-hidden overflow-y-auto">
       <div className="mx-auto max-w-[1280px] space-y-4 px-3 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-4 md:px-8 md:py-6">
@@ -74,7 +105,6 @@ export function PlazafyView({ now, monitors, onOpenWeb }: { now: number; monitor
                 <img src="/plazafy-logo.png" alt="Plazafy" width={399} height={120} className="h-7 w-auto shrink-0 sm:h-8" />
                 <ExternalLink size={12} className="shrink-0 text-ink-3 transition-colors group-hover:text-ink" aria-hidden />
               </a>
-              <span className="sr-only"> · Clientes</span>
             </h2>
             <Button size="sm" icon={<RefreshCw size={14} aria-hidden />} loading={refreshing} onClick={refresh}>
               Actualizar
@@ -86,7 +116,7 @@ export function PlazafyView({ now, monitors, onOpenWeb }: { now: number; monitor
                 Actualizado a las <span className="font-mono text-ink-2">{clock(updatedAt)}</span> · {timeAgo(updatedAt, now)}
                 <span className="max-sm:hidden"> · se renueva cada {query.data?.cacheMinutes ?? 10} min</span>
               </>
-            ) : block ? (
+            ) : query.data ? (
               'Sin datos todavía'
             ) : (
               'Consultando…'
@@ -94,48 +124,280 @@ export function PlazafyView({ now, monitors, onOpenWeb }: { now: number; monitor
           </p>
         </header>
 
-        {block && query.error && (
-          <WarnBox message={`No se ha podido actualizar (${query.error}). Se ven los últimos datos.`} />
+        <nav role="tablist" aria-label="Secciones de Plazafy" className="grid grid-cols-3 gap-0.5 rounded-xl border border-line bg-bg p-1 sm:inline-grid sm:w-auto sm:min-w-[420px]">
+          {tabs.map((t) => (
+            <button
+              key={t.value}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.value}
+              onClick={() => choose(t.value)}
+              className={cn(
+                'inline-flex h-9 items-center justify-center gap-1.5 rounded-lg px-3 text-[13px] font-medium transition-colors',
+                tab === t.value ? 'bg-surface-3 text-ink shadow-sm' : 'text-ink-3 hover:text-ink-2',
+              )}
+            >
+              {t.label}
+              {t.badge && (
+                <span className={cn('rounded-full px-1.5 font-mono text-[10.5px] tabular-nums', tab === t.value ? 'bg-white/10 text-ink-2' : 'bg-white/[0.05] text-ink-3')}>
+                  {t.badge}
+                </span>
+              )}
+            </button>
+          ))}
+        </nav>
+
+        {query.data && query.error && <WarnBox message={`No se ha podido actualizar (${query.error}). Se ven los últimos datos.`} />}
+
+        {!query.data ? (
+          query.error ? <ErrorBox message={query.error} /> : <Spinner label="Consultando Plazafy" />
+        ) : tab === 'resumen' ? (
+          <div className="space-y-4">
+            <StatusPanel monitors={monitors} block={block} ads={ads} onOpenWeb={onOpenWeb} />
+            <div className="grid items-start gap-3 sm:gap-4 lg:grid-cols-2">
+              {block && <ClientsSummary block={block} now={now} onOpen={() => choose('clientes')} />}
+              {ads && <AdsSummary block={ads} clients={clients} onOpen={() => choose('anuncios')} />}
+            </div>
+          </div>
+        ) : tab === 'clientes' ? (
+          block && <ClientsBlock block={block} now={now} />
+        ) : (
+          ads && <AdsBlock block={ads} clients={clients} />
         )}
-
-        <StatusPanel monitors={monitors} block={block} onOpenWeb={onOpenWeb} />
-
-        {!block ? query.error ? <ErrorBox message={query.error} /> : <Spinner label="Consultando Plazafy" /> : <ClientsBlock block={block} now={now} />}
-
-        {query.data?.ads && <AdsBlock block={query.data.ads} clients={block?.state === 'ok' ? block.data : null} />}
       </div>
     </div>
   );
 }
 
-function ClientsBlock({ block, now }: { block: PlazafyBlock<PlazafyClients>; now: number }) {
+// ---------------------------------------------------------------- Resumen
+
+/** Bloque sin datos (sin configurar, a medias o con error), en pequeño para el resumen. */
+function BlockNotice({ block, missingHint }: { block: PlazafyBlock<unknown>; missingHint: string }) {
   if (block.state === 'unconfigured') {
+    return <SetupBox title={`Sin configurar · ${block.missing.length === 1 ? 'falta' : 'faltan'} ${block.missing.join(' y ')}`}>{missingHint}</SetupBox>;
+  }
+  if (block.state === 'setup') return <SetupBox title="Aún sin datos">{block.message}</SetupBox>;
+  if (block.state === 'error') return <ErrorBox message={block.error} />;
+  return null;
+}
+
+function OpenButton({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button type="button" onClick={onClick} className="inline-flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-1 text-[12px] text-ink-3 transition-colors hover:bg-white/[0.04] hover:text-ink">
+      {children}
+      <ChevronRight size={13} aria-hidden />
+    </button>
+  );
+}
+
+const CLIENTS_HINT = 'Añádela en el stack del panel en Portainer, con la misma clave que tenga Plazafy.';
+const ADS_HINT = 'Añade en el stack del panel el token de solo lectura (ads_read) de un usuario del sistema de Meta.';
+
+function ClientsSummary({ block, now, onOpen }: { block: PlazafyBlock<PlazafyClients>; now: number; onOpen: () => void }) {
+  if (block.state !== 'ok') {
     return (
-      <SetupBox title={`Sin configurar · ${block.missing.length === 1 ? 'falta' : 'faltan'} ${block.missing.join(' y ')}`}>
-        Añádela en el stack del panel en Portainer, con la misma clave que tenga Plazafy.
-      </SetupBox>
+      <Panel title="Clientes">
+        <BlockNotice block={block} missingHint={CLIENTS_HINT} />
+      </Panel>
     );
   }
-  if (block.state === 'setup') return <SetupBox title="Aún sin datos de Plazafy">{block.message}</SetupBox>;
-  if (block.state === 'error') return <ErrorBox message={block.error} />;
-
   const c = block.data;
   return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
-        <Stat label="Usuarios" value={num(c.users)} />
-        <Stat label="Nuevos 7 días" value={num(c.new7d)} tone={c.new7d ? 'ok' : undefined} />
-        <Stat label="Nuevos 30 días" value={num(c.new30d)} />
-        <Stat label="Plazas" value={num(c.spots)} hint={c.visibleSpots !== null ? count(c.visibleSpots, 'visible', 'visibles') : undefined} />
-        <Stat label="Reservas" value={num(c.bookings)} hint={c.confirmedBookings !== null ? count(c.confirmedBookings, 'confirmada', 'confirmadas') : undefined} />
-        <Stat label="Ingresos" value={euros(c.revenue)} />
-      </div>
+    <Panel title="Clientes" subtitle="Registrados en plazafy.es" action={<OpenButton onClick={onOpen}>Ver clientes</OpenButton>}>
+      <Figures
+        figures={[
+          { label: 'Usuarios', value: num(c.users), hint: c.new7d !== null ? `${num(c.new7d)} nuevos en 7 días` : undefined },
+          { label: 'Registrados hoy', value: num(c.progress?.today ?? 0), tone: c.progress?.today ? 'ok' : undefined },
+          { label: 'Plazas visibles', value: num(c.visibleSpots), hint: c.spots !== null ? `de ${count(c.spots, 'publicada', 'publicadas')}` : undefined },
+          { label: 'Reservas', value: num(c.bookings), hint: c.revenue !== null ? `${euros(c.revenue)} de ingresos` : undefined },
+        ]}
+      />
+      {c.progress && (c.progress.withoutSpot > 0 || c.progress.withoutCharges > 0) && (
+        <div className="mt-3 space-y-1.5 rounded-lg border border-warn/20 bg-warn/[0.05] px-3 py-2 text-[12px] leading-5">
+          <p className="font-medium text-warn">Se han quedado a medias</p>
+          {c.progress.withoutSpot > 0 && (
+            <p className="text-ink-2">
+              <span className="font-mono text-ink">{num(c.progress.withoutSpot)}</span> {c.progress.withoutSpot === 1 ? 'registrado sin publicar su plaza' : 'registrados sin publicar su plaza'}
+            </p>
+          )}
+          {c.progress.withoutCharges > 0 && (
+            <p className="text-ink-2">
+              <span className="font-mono text-ink">{num(c.progress.withoutCharges)}</span> con plaza pero sin activar los cobros (su plaza no se ve)
+            </p>
+          )}
+        </div>
+      )}
+      {c.recent.length > 0 && (
+        <div className="mt-3">
+          <p className="label-caps mb-1.5">Últimos registros</p>
+          <ul className="divide-y divide-line/60 rounded-lg border border-line">
+            {c.recent.slice(0, 3).map((client, i) => {
+              const next = nextStep(client);
+              return (
+                <li key={`${client.email ?? client.name}-${i}`} className="flex items-center gap-3 px-3 py-2">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] text-ink">{client.name}</span>
+                    <span className={cn('block truncate text-[11px]', next?.tone === 'warn' ? 'text-warn' : 'text-ink-3')}>{next ? next.text : 'Con reservas'}</span>
+                  </span>
+                  <span className="shrink-0 font-mono text-[11px] text-ink-3 tabular-nums">{day(client.createdAt, now)}</span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+    </Panel>
+  );
+}
 
-      <div className="grid items-start gap-3 sm:gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-        <Panel
-          title="Embudo"
-          subtitle={c.funnel.mailchimp ? 'De los que dejaron sus datos en el formulario de Meta' : 'De todos los clientes registrados'}
-        >
+/** El anuncio que trae visitas más baratas (con al menos 5 visitas en la semana). */
+function bestAd(ads: PlazafyAd[]): PlazafyAd | null {
+  let best: PlazafyAd | null = null;
+  for (const ad of ads) {
+    if (ad.last7d.landingPageViews < 5) continue;
+    if (!best || ad.last7d.spend / ad.last7d.landingPageViews < best.last7d.spend / best.last7d.landingPageViews) best = ad;
+  }
+  return best;
+}
+
+function AdsSummary({ block, clients, onOpen }: { block: PlazafyBlock<PlazafyAds>; clients: PlazafyClients | null; onOpen: () => void }) {
+  if (block.state !== 'ok') {
+    return (
+      <Panel title="Anuncios">
+        <BlockNotice block={block} missingHint={ADS_HINT} />
+      </Panel>
+    );
+  }
+  const a = block.data;
+  const money = currencyFormat(a.currency);
+  const review = a.ads.filter((ad) => ad.state === 'review').length;
+  const problems = a.ads.filter((ad) => ad.state === 'issues' || ad.state === 'rejected').length;
+  const best = bestAd(a.ads);
+  const subtitle = [`${a.ads.length === 1 ? '1 publicado' : `${num(a.ads.length)} publicados`}`, review ? `${num(review)} en revisión` : null, a.paused ? `${num(a.paused)} en pausa` : null]
+    .filter(Boolean)
+    .join(' · ');
+  return (
+    <Panel title="Anuncios" subtitle={subtitle} action={<OpenButton onClick={onOpen}>Ver anuncios</OpenButton>}>
+      <Figures figures={adFigures(a, money)} />
+      {problems > 0 && (
+        <div className="mt-3">
+          <WarnBox message={problems === 1 ? 'Hay 1 anuncio rechazado o con problemas: míralo en «Anuncios».' : `Hay ${num(problems)} anuncios rechazados o con problemas: míralos en «Anuncios».`} />
+        </div>
+      )}
+      <AdsVsClients ads={a} clients={clients} />
+      {best && (
+        <p className="mt-3 text-[12px] leading-5 text-ink-2">
+          <span className="text-ink-3">El que mejor va esta semana: </span>
+          <span className="text-ink">{best.name}</span>
+          <span className="font-mono text-ink-3"> · {money.format(best.last7d.spend / best.last7d.landingPageViews)}/visita</span>
+        </p>
+      )}
+    </Panel>
+  );
+}
+
+const adFigures = (a: PlazafyAds, money: Intl.NumberFormat): Figure[] => [
+    { label: 'Gasto hoy', value: money.format(a.totals.today.spend) },
+    { label: 'Visitas hoy', value: num(a.totals.today.landingPageViews), hint: a.totals.today.leads ? count(a.totals.today.leads, 'contacto', 'contactos') : undefined },
+    { label: 'Gasto 7 días', value: money.format(a.totals.last7d.spend) },
+    {
+      label: 'Visitas 7 días',
+      value: num(a.totals.last7d.landingPageViews),
+      hint: a.totals.last7d.leads
+        ? count(a.totals.last7d.leads, 'contacto', 'contactos')
+        : a.totals.last7d.landingPageViews
+          ? `${money.format(a.totals.last7d.spend / a.totals.last7d.landingPageViews)}/visita`
+          : undefined,
+    },
+  ];
+
+/** Visitas de los anuncios frente a registros en Plazafy (los dos en 7 días). */
+function AdsVsClients({ ads, clients }: { ads: PlazafyAds; clients: PlazafyClients | null }) {
+  const visits = ads.totals.last7d.landingPageViews;
+  const registered = clients?.new7d ?? null;
+  if (registered === null) return null;
+  const per = registered && visits ? Math.round(visits / registered) : null;
+  return (
+    <p className="mt-3 rounded-lg border border-line bg-bg/60 px-3 py-2 text-[12px] leading-relaxed text-ink-2">
+      En 7 días: <span className="font-mono text-ink">{num(visits)}</span> visitas desde los anuncios y <span className="font-mono text-ink">{num(registered)}</span>{' '}
+      {registered === 1 ? 'registrado' : 'registrados'} en Plazafy{per ? <span className="text-ink-3"> (uno por cada {num(per)} visitas)</span> : null}.
+      <span className="block text-ink-3">Los registros cuentan todas las altas, vengan o no de un anuncio.</span>
+    </p>
+  );
+}
+
+// ---------------------------------------------------------------- Pestaña Clientes
+
+type ClientFilter = 'all' | 'new' | 'noSpot' | 'noCharges';
+
+const CLIENT_FILTERS: { value: ClientFilter; label: string; test: (c: PlazafyClientUser, now: number) => boolean }[] = [
+  { value: 'all', label: 'Todos', test: () => true },
+  { value: 'new', label: 'Nuevos', test: (c, now) => c.createdAt !== null && now - c.createdAt < 86_400_000 },
+  { value: 'noSpot', label: 'Sin plaza', test: (c) => c.spots === 0 },
+  { value: 'noCharges', label: 'Sin cobros', test: (c) => c.spots > 0 && !c.chargesEnabled },
+];
+
+function ClientsBlock({ block, now }: { block: PlazafyBlock<PlazafyClients>; now: number }) {
+  const [filter, setFilter] = useState<ClientFilter>('all');
+  if (block.state !== 'ok') return <BlockNotice block={block} missingHint={CLIENTS_HINT} />;
+
+  const c = block.data;
+  const active = CLIENT_FILTERS.find((f) => f.value === filter) ?? CLIENT_FILTERS[0];
+  const shown = c.recent.filter((client) => active.test(client, now));
+  return (
+    <div className="space-y-4">
+      <FigureStrip
+        className="grid-cols-3 lg:grid-cols-6"
+        figures={[
+          { label: 'Usuarios', value: num(c.users) },
+          { label: 'Nuevos 7 días', value: num(c.new7d), tone: c.new7d ? 'ok' : undefined },
+          { label: 'Nuevos 30 días', value: num(c.new30d) },
+          { label: 'Plazas', value: num(c.spots), hint: c.visibleSpots !== null ? count(c.visibleSpots, 'visible', 'visibles') : undefined },
+          { label: 'Reservas', value: num(c.bookings), hint: c.confirmedBookings !== null ? count(c.confirmedBookings, 'confirmada', 'confirmadas') : undefined },
+          { label: 'Ingresos', value: euros(c.revenue) },
+        ]}
+      />
+
+      <div className="grid items-start gap-3 sm:gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <Panel title="Últimos registrados" subtitle={c.recent.length ? `Los ${c.recent.length} más recientes` : undefined}>
+          {c.recent.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-line px-4 py-5 text-center text-[13px] text-ink-3">Todavía no hay clientes registrados.</p>
+          ) : (
+            <>
+              <div className="mb-3 flex flex-wrap gap-1.5" role="group" aria-label="Filtrar clientes">
+                {CLIENT_FILTERS.map((f) => {
+                  const n = c.recent.filter((client) => f.test(client, now)).length;
+                  const on = f.value === filter;
+                  return (
+                    <button
+                      key={f.value}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => setFilter(f.value)}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] transition-colors',
+                        on ? 'border-accent/40 bg-accent/10 text-ink' : 'border-line text-ink-3 hover:text-ink-2',
+                      )}
+                    >
+                      {f.label}
+                      <span className="font-mono text-[11px] tabular-nums">{num(n)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {shown.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-line px-4 py-4 text-center text-[13px] text-ink-3">Ninguno de los últimos registrados está en este grupo.</p>
+              ) : (
+                <ul className="grid gap-2 sm:grid-cols-2">
+                  {shown.map((client, i) => (
+                    <ClientItem key={`${client.email ?? client.name}-${i}`} client={client} now={now} />
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
+        </Panel>
+        <Panel title="Embudo" subtitle={c.funnel.mailchimp ? 'De los que dejaron sus datos en el formulario de Meta' : 'De todos los clientes registrados'}>
           <Funnel funnel={c.funnel} />
           {c.funnel.metaNote && (
             <div className="mt-3">
@@ -144,24 +406,6 @@ function ClientsBlock({ block, now }: { block: PlazafyBlock<PlazafyClients>; now
           )}
         </Panel>
 
-        <Panel title="Últimos registrados" subtitle={c.recent.length ? `Los ${c.recent.length} más recientes` : undefined}>
-          {c.progress && (
-            <div className="mb-3 flex flex-wrap gap-1.5" aria-label="Cómo van los clientes">
-              <Chip tone={c.progress.today ? 'ok' : 'idle'}>Hoy: {num(c.progress.today)}</Chip>
-              <Chip tone={c.progress.withoutSpot ? 'warn' : 'idle'}>Sin plaza: {num(c.progress.withoutSpot)}</Chip>
-              <Chip tone={c.progress.withoutCharges ? 'warn' : 'idle'}>Plaza sin cobros: {num(c.progress.withoutCharges)}</Chip>
-            </div>
-          )}
-          {c.recent.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-line px-4 py-5 text-center text-[13px] text-ink-3">Todavía no hay clientes registrados.</p>
-          ) : (
-            <ul className="grid gap-2 sm:grid-cols-2">
-              {c.recent.map((client, i) => (
-                <ClientItem key={`${client.email ?? client.name}-${i}`} client={client} now={now} />
-              ))}
-            </ul>
-          )}
-        </Panel>
       </div>
 
       {block.warnings?.map((w) => <WarnBox key={w} message={w} />)}
@@ -190,13 +434,24 @@ const isMainWeb = (m: Monitor) => m.name.toLowerCase() === 'plazafy.es';
  * Si algo de Plazafy está caído: sus webs (las mismas comprobaciones, barras y avisos que en Webs) y el
  * resumen de datos que lee esta sección. Cada web abre su ficha en Webs.
  */
+/** Estado de un bloque de datos para la lista de «Estado». */
+function sourceRow(block: PlazafyBlock<unknown> | null): { tone: Tone; label: string; detail: string | null } {
+  if (!block) return { tone: 'idle', label: 'Comprobando', detail: null };
+  if (block.state === 'ok') return { tone: 'ok', label: 'Responde', detail: null };
+  if (block.state === 'error') return { tone: 'bad', label: 'No responde', detail: block.error };
+  if (block.state === 'setup') return { tone: 'warn', label: 'Falta configurar', detail: block.message };
+  return { tone: 'idle', label: 'Sin configurar', detail: `Falta ${block.missing.join(' y ')} en el stack del panel.` };
+}
+
 function StatusPanel({
   monitors,
   block,
+  ads,
   onOpenWeb,
 }: {
   monitors: Monitor[] | null;
   block: PlazafyBlock<PlazafyClients> | null;
+  ads: PlazafyBlock<PlazafyAds> | null;
   onOpenWeb: (id: number) => void;
 }) {
   const bars = usePolling(() => api.webBars(), 60_000);
@@ -211,23 +466,20 @@ function StatusPanel({
     [monitors],
   );
 
-  const data: { tone: Tone; label: string; detail: string | null } = !block
-    ? { tone: 'idle', label: 'Comprobando', detail: null }
-    : block.state === 'ok'
-      ? { tone: 'ok', label: 'Responde', detail: null }
-      : block.state === 'error'
-        ? { tone: 'bad', label: 'No responde', detail: block.error }
-        : { tone: 'idle', label: 'Sin configurar', detail: null };
+  const sources = [
+    { name: 'Datos de clientes', ...sourceRow(block) },
+    { name: 'Datos de anuncios', ...sourceRow(ads) },
+  ];
 
-  const down = webs.filter((m) => m.status === 'down').length + (data.tone === 'bad' ? 1 : 0);
-  const warn = webs.filter((m) => m.status === 'warning').length;
+  const down = webs.filter((m) => m.status === 'down').length + sources.filter((d) => d.tone === 'bad').length;
+  const warn = webs.filter((m) => m.status === 'warning').length + sources.filter((d) => d.tone === 'warn').length;
   const summary =
     monitors === null ? (
       <span className="text-ink-3">Comprobando…</span>
     ) : down ? (
       <span className="font-medium text-bad">{down === 1 ? '1 caída' : `${down} caídas`}</span>
     ) : warn ? (
-      <span className="font-medium text-warn">{warn === 1 ? '1 con fallos puntuales' : `${warn} con fallos puntuales`}</span>
+      <span className="font-medium text-warn">{warn === 1 ? '1 aviso' : `${warn} avisos`}</span>
     ) : (
       <span className="text-ok">Todo funciona</span>
     );
@@ -272,17 +524,19 @@ function StatusPanel({
             </li>
           );
         })}
-        <li className="border-t border-line/60 first:border-t-0">
-          <div className="flex items-center gap-2.5 px-3.5 py-2 sm:px-4">
-            <span className={cn('size-2 shrink-0 rounded-full', DOT[data.tone])} aria-hidden />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-[13px] leading-5 text-ink">Datos de clientes</span>
-              <span className={cn('block text-[11px] leading-4 break-words', data.tone === 'bad' ? 'font-medium text-bad' : 'text-ink-3')}>
-                {data.detail ? `${data.label} · ${data.detail}` : data.label}
+        {sources.map((d) => (
+          <li key={d.name} className="border-t border-line/60 first:border-t-0">
+            <div className="flex items-center gap-2.5 px-3.5 py-2 sm:px-4">
+              <span className={cn('size-2 shrink-0 rounded-full', DOT[d.tone])} aria-hidden />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[13px] leading-5 text-ink">{d.name}</span>
+                <span className={cn('block text-[11px] leading-4 break-words', d.tone === 'bad' ? 'font-medium text-bad' : d.tone === 'warn' ? 'text-warn' : 'text-ink-3')}>
+                  {d.detail ? `${d.label} · ${d.detail}` : d.label}
+                </span>
               </span>
-            </span>
-          </div>
-        </li>
+            </div>
+          </li>
+        ))}
       </ul>
       {monitors !== null && !webs.some(isMainWeb) && (
         <p className="border-t border-line/60 px-3.5 py-2 text-[11px] text-ink-3 sm:px-4">plazafy.es todavía no está en Webs: se añade sola al reiniciar el panel.</p>
@@ -405,71 +659,94 @@ const AD_STATE: Record<PlazafyAd['state'], { label: string; tone: Tone | 'info' 
 
 const ADS_MANAGER = 'https://adsmanager.facebook.com/adsmanager/manage/ads';
 
+const currencyFormat = (currency: string) =>
+  new Intl.NumberFormat('es-ES', { ...ALWAYS_GROUP, style: 'currency', currency: currency || 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** Quita la fecha del final del nombre («… (dic 2026)»), que ya se ve en la campaña. */
+const shortName = (name: string) => name.replace(/\s*\((?:ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic)[a-z]*\.?\s+\d{4}\)\s*$/i, '').trim() || name;
+
+/** A dónde lleva el anuncio, contado para personas: la web (con la ruta) o el formulario de Meta. */
+function destination(ad: PlazafyAd): { text: string; href: string | null } | null {
+  if (!ad.link) return null;
+  try {
+    const url = new URL(ad.link);
+    const host = url.hostname.replace(/^www\./, '');
+    if (host === 'fb.me' || host.endsWith('facebook.com')) return { text: 'Formulario de Meta', href: null };
+    return { text: `${host}${url.pathname === '/' ? '' : url.pathname}`, href: ad.link };
+  } catch {
+    return { text: ad.link, href: null };
+  }
+}
+
+interface AdGroup {
+  campaign: string;
+  ads: PlazafyAd[];
+  today: PlazafyAdsMetrics;
+  last7d: PlazafyAdsMetrics;
+}
+
+const zero = (): PlazafyAdsMetrics => ({ spend: 0, impressions: 0, clicks: 0, landingPageViews: 0, leads: 0 });
+const plus = (a: PlazafyAdsMetrics, b: PlazafyAdsMetrics): PlazafyAdsMetrics => ({
+  spend: a.spend + b.spend,
+  impressions: a.impressions + b.impressions,
+  clicks: a.clicks + b.clicks,
+  landingPageViews: a.landingPageViews + b.landingPageViews,
+  leads: a.leads + b.leads,
+});
+
+/** Anuncios agrupados por campaña; primero la campaña que más ha gastado en la semana. */
+function groupByCampaign(ads: PlazafyAd[]): AdGroup[] {
+  const groups = new Map<string, AdGroup>();
+  for (const ad of ads) {
+    const key = ad.campaign ?? 'Sin campaña';
+    const group = groups.get(key) ?? { campaign: key, ads: [], today: zero(), last7d: zero() };
+    group.ads.push(ad);
+    group.today = plus(group.today, ad.today);
+    group.last7d = plus(group.last7d, ad.last7d);
+    groups.set(key, group);
+  }
+  return [...groups.values()].sort((a, b) => b.last7d.spend - a.last7d.spend || a.campaign.localeCompare(b.campaign, 'es'));
+}
+
 function AdsBlock({ block, clients }: { block: PlazafyBlock<PlazafyAds>; clients: PlazafyClients | null }) {
-  if (block.state === 'unconfigured') {
-    return (
-      <Panel title="Anuncios publicados">
-        <SetupBox title="Sin configurar · falta META_ADS_TOKEN">
-          En el Business Manager de Meta, crea un usuario del sistema con acceso de solo lectura a la cuenta de anuncios de Plazafy, genera su
-          token con el permiso ads_read y ponlo como META_ADS_TOKEN en el stack del panel en Portainer.
-        </SetupBox>
-      </Panel>
-    );
-  }
-  if (block.state === 'setup') {
-    return (
-      <Panel title="Anuncios publicados">
-        <SetupBox title="Aún sin datos de Meta">{block.message}</SetupBox>
-      </Panel>
-    );
-  }
-  if (block.state === 'error') {
-    return (
-      <Panel title="Anuncios publicados">
-        <ErrorBox message={block.error} />
-      </Panel>
-    );
-  }
+  if (block.state !== 'ok') return <BlockNotice block={block} missingHint={ADS_HINT} />;
 
   const a = block.data;
-  const money = new Intl.NumberFormat('es-ES', { style: 'currency', currency: a.currency || 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const visits7d = a.totals.last7d.landingPageViews;
-  const registered7d = clients?.new7d ?? null;
-  const perRegistration = registered7d && visits7d ? Math.round(visits7d / registered7d) : null;
-  const subtitle = [`${a.ads.length === 1 ? '1 publicado' : `${num(a.ads.length)} publicados`}`, a.paused ? `${num(a.paused)} en pausa` : null].filter(Boolean).join(' · ');
-
+  const money = currencyFormat(a.currency);
+  const groups = groupByCampaign(a.ads);
   return (
-    <Panel title="Anuncios publicados" subtitle={subtitle}>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <Stat label="Gasto hoy" value={money.format(a.totals.today.spend)} />
-        <Stat label="Visitas hoy" value={num(a.totals.today.landingPageViews)} hint={a.totals.today.leads ? count(a.totals.today.leads, 'contacto', 'contactos') : undefined} />
-        <Stat label="Gasto 7 días" value={money.format(a.totals.last7d.spend)} />
-        <Stat
-          label="Visitas 7 días"
-          value={num(visits7d)}
-          hint={a.totals.last7d.leads ? count(a.totals.last7d.leads, 'contacto', 'contactos') : visits7d ? `${money.format(a.totals.last7d.spend / visits7d)}/visita` : undefined}
-        />
-      </div>
+    <div className="space-y-4">
+      <FigureStrip figures={adFigures(a, money)} className="grid-cols-2 sm:grid-cols-4" />
 
-      {registered7d !== null && (
-        <p className="mt-3 rounded-lg border border-line bg-bg/60 px-3 py-2 text-[12px] leading-relaxed text-ink-2">
-          En 7 días: <span className="font-mono text-ink">{num(visits7d)}</span> visitas a la web desde los anuncios y{' '}
-          <span className="font-mono text-ink">{num(registered7d)}</span> {registered7d === 1 ? 'registrado' : 'registrados'} en Plazafy
-          {perRegistration ? <span className="text-ink-3"> (uno por cada {num(perRegistration)} visitas)</span> : null}.
-          <span className="block text-ink-3">Los registros cuentan todas las altas, vengan o no de un anuncio.</span>
+      <AdsVsClients ads={a} clients={clients} />
+
+      {groups.length === 0 ? (
+        <p className="rounded-lg border border-dashed border-line px-4 py-5 text-center text-[13px] text-ink-3">No hay ningún anuncio publicado ahora mismo.</p>
+      ) : (
+        groups.map((g) => (
+          <section key={g.campaign} className="min-w-0 rounded-xl border border-line bg-surface" aria-label={g.campaign}>
+            <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-line px-3.5 py-2.5 sm:px-4">
+              <h3 className="min-w-0 text-sm font-semibold break-words text-ink">{g.campaign}</h3>
+              <p className="font-mono text-[11px] text-ink-3 tabular-nums">
+                {count(g.ads.length, 'anuncio', 'anuncios')} · 7 días {money.format(g.last7d.spend)}
+                {g.last7d.leads ? ` · ${count(g.last7d.leads, 'contacto', 'contactos')}` : ` · ${count(g.last7d.landingPageViews, 'visita', 'visitas')}`}
+              </p>
+            </header>
+            <ul className="grid gap-2 p-2.5 sm:p-3 lg:grid-cols-2">
+              {g.ads.map((ad) => (
+                <AdItem key={ad.id} ad={ad} money={money} />
+              ))}
+            </ul>
+          </section>
+        ))
+      )}
+
+      {a.paused > 0 && (
+        <p className="text-[12px] text-ink-3">
+          {a.paused === 1 ? 'Hay 1 anuncio en pausa' : `Hay ${num(a.paused)} anuncios en pausa`}: no se enseñan aquí, pero su gasto de hoy y de la semana sí cuenta en los totales.
         </p>
       )}
-
-      {a.ads.length === 0 ? (
-        <p className="mt-3 rounded-lg border border-dashed border-line px-4 py-5 text-center text-[13px] text-ink-3">No hay ningún anuncio publicado ahora mismo.</p>
-      ) : (
-        <ul className="mt-3 grid gap-2 sm:grid-cols-2">
-          {a.ads.map((ad) => (
-            <AdItem key={ad.id} ad={ad} money={money} />
-          ))}
-        </ul>
-      )}
-    </Panel>
+    </div>
   );
 }
 
@@ -478,8 +755,8 @@ function AdItem({ ad, money }: { ad: PlazafyAd; money: Intl.NumberFormat }) {
   const state = AD_STATE[ad.state];
   const w = ad.last7d;
   const silent = ad.state === 'active' && w.impressions === 0 && ad.today.impressions === 0;
-  const where = [ad.adset, ad.campaign].filter(Boolean).join(' · ');
-  const link = ad.link ? ad.link.replace(/^https?:\/\//, '') : null;
+  const dest = destination(ad);
+  const perVisit = w.landingPageViews ? money.format(w.spend / w.landingPageViews) : null;
   return (
     <li className="flex min-w-0 gap-3 rounded-lg border border-line bg-bg/60 p-2.5">
       {ad.hasImage && !imageFailed ? (
@@ -495,38 +772,52 @@ function AdItem({ ad, money }: { ad: PlazafyAd; money: Intl.NumberFormat }) {
           <Megaphone size={18} />
         </div>
       )}
-      <div className="min-w-0 flex-1">
+      <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex min-w-0 items-start justify-between gap-2">
-          <p className="min-w-0 text-[13px] leading-5 font-medium break-words text-ink">{ad.name}</p>
+          <p className="line-clamp-2 min-w-0 text-[13px] leading-5 font-medium text-ink" title={ad.name}>
+            {shortName(ad.name)}
+          </p>
           <Chip tone={state.tone} className="shrink-0">
             {state.label}
           </Chip>
         </div>
-        {where && <p className="truncate text-[11px] text-ink-3" title={where}>{where}</p>}
-        {ad.title && <p className="mt-0.5 truncate text-[12px] text-ink-2" title={ad.title}>«{ad.title}»</p>}
-        <div className="mt-1.5 space-y-0.5 font-mono text-[11px] text-ink-2 tabular-nums">
-          <p>
-            <span className="text-ink-3">Hoy</span> {money.format(ad.today.spend)} · {count(ad.today.landingPageViews, 'visita', 'visitas')}
-            {ad.today.leads ? ` · ${count(ad.today.leads, 'contacto', 'contactos')}` : ''}
+        {ad.title && (
+          <p className="mt-0.5 truncate text-[12px] text-ink-2" title={ad.title}>
+            «{ad.title}»
           </p>
-          <p>
-            <span className="text-ink-3">7 días</span> {money.format(w.spend)} · {count(w.landingPageViews, 'visita', 'visitas')}
-            {w.leads ? ` · ${count(w.leads, 'contacto', 'contactos')}` : w.landingPageViews ? ` · ${money.format(w.spend / w.landingPageViews)}/visita` : ''}
+        )}
+        {ad.adset && (
+          <p className="truncate text-[11px] text-ink-3" title={ad.adset}>
+            Público: {ad.adset}
           </p>
-        </div>
-        {silent && <p className="mt-1 text-[11px] text-ink-3">Aprobado, aún sin mostrarse.</p>}
-        <div className="mt-1 flex min-w-0 items-center gap-3 text-[11px]">
-          {link && (
-            <a href={ad.link!} target="_blank" rel="noreferrer" className="min-w-0 truncate text-ink-3 hover:text-ink-2" title={ad.link!}>
-              {link}
-            </a>
-          )}
-          <a
-            href={`${ADS_MANAGER}?selected_ad_ids=${encodeURIComponent(ad.id)}`}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex shrink-0 items-center gap-1 text-ink-3 hover:text-ink-2"
-          >
+        )}
+
+        <dl className="mt-2 grid grid-cols-3 gap-1 text-center">
+          <div className="rounded-md bg-white/[0.03] px-1 py-1">
+            <dt className="text-[10px] text-ink-3">Gasto 7 d</dt>
+            <dd className="font-mono text-[12px] text-ink tabular-nums">{money.format(w.spend)}</dd>
+          </div>
+          <div className="rounded-md bg-white/[0.03] px-1 py-1">
+            <dt className="text-[10px] text-ink-3">{w.leads ? 'Contactos 7 d' : 'Visitas 7 d'}</dt>
+            <dd className="font-mono text-[12px] text-ink tabular-nums">{num(w.leads || w.landingPageViews)}</dd>
+          </div>
+          <div className="rounded-md bg-white/[0.03] px-1 py-1">
+            <dt className="text-[10px] text-ink-3">Hoy</dt>
+            <dd className="font-mono text-[12px] text-ink tabular-nums">{money.format(ad.today.spend)}</dd>
+          </div>
+        </dl>
+
+        <div className="mt-1.5 flex min-w-0 items-center gap-3 text-[11px] text-ink-3">
+          {silent ? <span className="shrink-0">Aún sin mostrarse</span> : perVisit && !w.leads ? <span className="font-mono tabular-nums">{perVisit}/visita</span> : null}
+          {dest &&
+            (dest.href ? (
+              <a href={dest.href} target="_blank" rel="noreferrer" className="min-w-0 truncate hover:text-ink-2" title={dest.href}>
+                {dest.text}
+              </a>
+            ) : (
+              <span className="min-w-0 truncate">{dest.text}</span>
+            ))}
+          <a href={`${ADS_MANAGER}?selected_ad_ids=${encodeURIComponent(ad.id)}`} target="_blank" rel="noreferrer" className="ml-auto inline-flex shrink-0 items-center gap-1 hover:text-ink-2">
             Meta <ExternalLink size={10} aria-hidden />
           </a>
         </div>
@@ -537,24 +828,60 @@ function AdItem({ ad, money }: { ad: PlazafyAd; money: Intl.NumberFormat }) {
 
 // ---------------------------------------------------------------- Piezas comunes
 
-function Panel({ title, subtitle, children }: { title: string; subtitle?: string; children: React.ReactNode }) {
+function Panel({ title, subtitle, action, children }: { title: string; subtitle?: string; action?: React.ReactNode; children: React.ReactNode }) {
   return (
     <section className="min-w-0 rounded-xl border border-line bg-surface p-3.5 sm:p-4" aria-label={title}>
-      <header className="mb-3">
-        <h3 className="text-sm font-semibold text-ink">{title}</h3>
-        {subtitle && <p className="mt-0.5 text-[12px] text-ink-3">{subtitle}</p>}
+      <header className="mb-3 flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="text-sm font-semibold text-ink">{title}</h3>
+          {subtitle && <p className="mt-0.5 text-[12px] text-ink-3">{subtitle}</p>}
+        </div>
+        {action}
       </header>
       {children}
     </section>
   );
 }
 
-function Stat({ label, value, tone, hint }: { label: string; value: React.ReactNode; tone?: Tone; hint?: React.ReactNode }) {
+interface Figure {
+  label: string;
+  value: React.ReactNode;
+  tone?: Tone;
+  hint?: React.ReactNode;
+}
+
+function FigureCell({ f, size }: { f: Figure; size: 'lg' | 'md' }) {
   return (
-    <div className="min-w-0 rounded-xl border border-line bg-surface px-3 py-2.5 sm:px-3.5 sm:py-3">
-      <p className="label-caps truncate">{label}</p>
-      <p className={cn('mt-1 truncate font-mono text-lg font-semibold tabular-nums sm:text-xl', tone === 'ok' ? 'text-ok' : 'text-ink')}>{value}</p>
-      {hint && <p className="mt-0.5 truncate text-[11px] text-ink-3">{hint}</p>}
+    <>
+      <p className="truncate text-[11px] text-ink-3">{f.label}</p>
+      <p className={cn('mt-0.5 truncate font-mono font-semibold tabular-nums', size === 'lg' ? 'text-xl' : 'text-lg', f.tone === 'ok' ? 'text-ok' : 'text-ink')}>{f.value}</p>
+      {f.hint && <p className="truncate text-[11px] text-ink-3">{f.hint}</p>}
+    </>
+  );
+}
+
+/** Una sola caja con las cifras en celdas; arriba de cada pestaña. */
+function FigureStrip({ figures, className }: { figures: Figure[]; className: string }) {
+  return (
+    <div className={cn('grid gap-px overflow-hidden rounded-xl border border-line bg-line', className)}>
+      {figures.map((f) => (
+        <div key={f.label} className="min-w-0 bg-surface px-3.5 py-2.5">
+          <FigureCell f={f} size="lg" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Cifras sin caja, para dentro de un panel. */
+function Figures({ figures }: { figures: Figure[] }) {
+  return (
+    <div className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
+      {figures.map((f) => (
+        <div key={f.label} className="min-w-0">
+          <FigureCell f={f} size="md" />
+        </div>
+      ))}
     </div>
   );
 }
