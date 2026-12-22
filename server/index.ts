@@ -12,7 +12,7 @@ import { createDiagnoser } from './diagnose';
 import { createDiscovery } from './discovery';
 import { createWebScope } from './webScope';
 import { createPortainerScan } from './portainerScan';
-import { createPlazafyService } from './plazafy';
+import { createPlazafyService, plazafyHost } from './plazafy';
 import { createLayoutRouter } from './routes/layout';
 import { createPortainerRouter } from './routes/portainer';
 import { createIngestHandler, createStatsRouter } from './routes/stats';
@@ -44,7 +44,8 @@ async function main() {
   const portainerScan = createPortainerScan(db, (samples) => monitors.webHistory.addTraffic(samples));
   npm.setExtraDetected(() => portainerScan.npmServers());
   monitors.setDiagnoser(createDiagnoser(db, npm, portainerScan));
-  const webScope = createWebScope(db, { monitors, npm });
+  // plazafy.es está alojada fuera (Emergent): se vigila aunque no esté en ningún NPM.
+  const webScope = createWebScope(db, { monitors, npm, external: () => (plazafyHost() ? [plazafyHost()!] : []) });
   const discovery = createDiscovery(db, monitors, npm, { npmOnly: webScope.npmOnly });
   const notifier = createNotifier(db, monitors);
   const plazafy = createPlazafyService();
@@ -105,6 +106,12 @@ async function main() {
     monitors.webHistory.prune();
   }, 3_600_000).unref();
   monitors.start();
+  // La web de Plazafy se vigila como las demás (Webs, avisos, campana y estado general).
+  const ownWebHost = plazafyHost();
+  if (ownWebHost && !monitors.list().some((m) => URL.canParse(m.url) && new URL(m.url).hostname.toLowerCase() === ownWebHost)) {
+    monitors.add(ownWebHost, `${config.plazafy.url}/`);
+    console.log(`[plazafy] Se vigila ${ownWebHost} en Webs`);
+  }
   notifier.start();
   portainerScan.start();
   npm.start();

@@ -1,12 +1,14 @@
-import { AlertTriangle, ExternalLink, Megaphone, RefreshCw, Settings2 } from 'lucide-react';
-import { useState } from 'react';
+import { AlertTriangle, ChevronRight, ExternalLink, Megaphone, RefreshCw, Settings2 } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import type { PlazafyBlock, PlazafyClientUser, PlazafyClients } from '../../../shared/plazafy';
+import type { Monitor } from '../../../shared/types';
 import { api } from '../../api';
 import { formatPercent, timeAgo } from '../../lib/format';
 import { usePolling } from '../../lib/hooks';
-import type { Tone } from '../../lib/status';
+import { MONITOR_META, type Tone } from '../../lib/status';
 import { cn } from '../../lib/utils';
 import { Button, Spinner, useToast } from '../ui';
+import { SiteName, uptimeTone } from '../webs/WebsView';
 
 /** El servidor guarda los datos unos minutos: pedirlos más a menudo no trae nada nuevo. */
 const POLL_MS = 2 * 60_000;
@@ -41,7 +43,7 @@ const shortDay = (timestamp: number) => new Date(timestamp).toLocaleDateString('
 
 // ---------------------------------------------------------------- Vista
 
-export function PlazafyView({ now }: { now: number }) {
+export function PlazafyView({ now, monitors, onOpenWeb }: { now: number; monitors: Monitor[] | null; onOpenWeb: (id: number) => void }) {
   const query = usePolling(() => api.plazafy(), POLL_MS);
   const [refreshing, setRefreshing] = useState(false);
   const toast = useToast();
@@ -92,6 +94,8 @@ export function PlazafyView({ now }: { now: number }) {
         {block && query.error && (
           <WarnBox message={`No se ha podido actualizar (${query.error}). Se ven los últimos datos.`} />
         )}
+
+        <StatusPanel monitors={monitors} block={block} onOpenWeb={onOpenWeb} />
 
         {!block ? query.error ? <ErrorBox message={query.error} /> : <Spinner label="Consultando Plazafy" /> : <ClientsBlock block={block} now={now} />}
       </div>
@@ -148,21 +152,131 @@ function ClientsBlock({ block, now }: { block: PlazafyBlock<PlazafyClients>; now
         </Panel>
       </div>
 
-      <p className="text-[11px] leading-relaxed text-ink-3">
-        {excludedNote(c.internalExcluded, c.testExcluded)}
-        {c.generatedAt && `Resumen generado por Plazafy a las ${clock(c.generatedAt)}.`}
-      </p>
       {block.warnings?.map((w) => <WarnBox key={w} message={w} />)}
     </div>
   );
 }
 
-/** «Sin contar 3 cuentas internas (admin y Plazafy Demo) y 3 tuyas o de prueba. » */
-function excludedNote(internal: number | null, tests: number): string {
-  const parts: string[] = [];
-  if (internal) parts.push(`${internal === 1 ? '1 cuenta interna' : `${num(internal)} cuentas internas`} (admin y Plazafy Demo)`);
-  if (tests) parts.push(`${tests === 1 ? '1 cuenta tuya o de prueba' : `${num(tests)} cuentas tuyas o de prueba`}`);
-  return parts.length ? `Sin contar ${parts.join(' y ')}. ` : '';
+// ---------------------------------------------------------------- Estado
+
+/** Color del punto de estado (como en Webs). */
+const DOT: Record<Tone, string> = { ok: 'bg-ok', warn: 'bg-warn', bad: 'bg-bad', idle: 'bg-ink-3' };
+
+/** plazafy.es y sus subdominios (agente, analisis…), tal como se vigilan en Webs. */
+function isPlazafyWeb(m: Monitor): boolean {
+  try {
+    const host = new URL(m.url).hostname.toLowerCase();
+    return host === 'plazafy.es' || host.endsWith('.plazafy.es');
+  } catch {
+    return false;
+  }
+}
+
+const isMainWeb = (m: Monitor) => m.name.toLowerCase() === 'plazafy.es';
+
+/**
+ * Si algo de Plazafy está caído: sus webs (las mismas comprobaciones, barras y avisos que en Webs) y el
+ * resumen de datos que lee esta sección. Cada web abre su ficha en Webs.
+ */
+function StatusPanel({
+  monitors,
+  block,
+  onOpenWeb,
+}: {
+  monitors: Monitor[] | null;
+  block: PlazafyBlock<PlazafyClients> | null;
+  onOpenWeb: (id: number) => void;
+}) {
+  const bars = usePolling(() => api.webBars(), 60_000);
+  const webs = useMemo(
+    () =>
+      (monitors ?? [])
+        .filter(isPlazafyWeb)
+        .sort(
+          (a, b) =>
+            Number(isMainWeb(b)) - Number(isMainWeb(a)) || Number(b.status === 'down') - Number(a.status === 'down') || a.name.localeCompare(b.name),
+        ),
+    [monitors],
+  );
+
+  const data: { tone: Tone; label: string; detail: string | null } = !block
+    ? { tone: 'idle', label: 'Comprobando', detail: null }
+    : block.state === 'ok'
+      ? { tone: 'ok', label: 'Responde', detail: null }
+      : block.state === 'error'
+        ? { tone: 'bad', label: 'No responde', detail: block.error }
+        : { tone: 'idle', label: 'Sin configurar', detail: null };
+
+  const down = webs.filter((m) => m.status === 'down').length + (data.tone === 'bad' ? 1 : 0);
+  const warn = webs.filter((m) => m.status === 'warning').length;
+  const summary =
+    monitors === null ? (
+      <span className="text-ink-3">Comprobando…</span>
+    ) : down ? (
+      <span className="font-medium text-bad">{down === 1 ? '1 caída' : `${down} caídas`}</span>
+    ) : warn ? (
+      <span className="font-medium text-warn">{warn === 1 ? '1 con fallos puntuales' : `${warn} con fallos puntuales`}</span>
+    ) : (
+      <span className="text-ok">Todo funciona</span>
+    );
+
+  return (
+    <section className="overflow-hidden rounded-xl border border-line bg-surface" aria-label="Estado de Plazafy">
+      <header className="flex items-baseline justify-between gap-3 border-b border-line px-3.5 py-2.5 sm:px-4">
+        <h3 className="text-sm font-semibold text-ink">Estado</h3>
+        <span className="text-[12px]" aria-live="polite">
+          {summary}
+        </span>
+      </header>
+      <ul>
+        {webs.map((m) => {
+          const meta = MONITOR_META[m.status];
+          const row = bars.data?.[m.id];
+          return (
+            <li key={m.id} className="border-t border-line/60 first:border-t-0">
+              <button
+                type="button"
+                onClick={() => onOpenWeb(m.id)}
+                title={`Ver ${m.name} en Webs`}
+                className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left transition-colors hover:bg-white/[0.03] sm:px-4"
+              >
+                <span className={cn('size-2 shrink-0 rounded-full', DOT[meta.tone])} aria-hidden />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13px] leading-5">
+                    <SiteName name={m.name} />
+                  </span>
+                  <span className={cn('block truncate text-[11px] leading-4', m.status === 'down' ? 'font-medium text-bad' : m.status === 'warning' ? 'text-warn' : 'text-ink-3')}>
+                    {m.status === 'down' && m.diagnosis && !m.diagnosis.ok ? `${meta.label} · ${m.diagnosis.title}` : meta.label}
+                  </span>
+                </span>
+                <span className="flex h-3 w-[60px] shrink-0 items-end gap-px" aria-hidden>
+                  {(row ?? Array.from({ length: 24 }, () => ({ t: 0, uptime: null }))).map((b, i) => (
+                    <span key={i} className={cn('h-full flex-1 rounded-[1px]', uptimeTone(b.uptime))} />
+                  ))}
+                </span>
+                <span className="w-10 shrink-0 text-right font-mono text-[10.5px] text-ink-3 tabular-nums">{formatPercent(m.uptime24h, 1)}</span>
+                <ChevronRight size={14} className="shrink-0 text-ink-3" aria-hidden />
+              </button>
+            </li>
+          );
+        })}
+        <li className="border-t border-line/60 first:border-t-0">
+          <div className="flex items-center gap-2.5 px-3.5 py-2 sm:px-4">
+            <span className={cn('size-2 shrink-0 rounded-full', DOT[data.tone])} aria-hidden />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[13px] leading-5 text-ink">Datos de clientes</span>
+              <span className={cn('block text-[11px] leading-4 break-words', data.tone === 'bad' ? 'font-medium text-bad' : 'text-ink-3')}>
+                {data.detail ? `${data.label} · ${data.detail}` : data.label}
+              </span>
+            </span>
+          </div>
+        </li>
+      </ul>
+      {monitors !== null && !webs.some(isMainWeb) && (
+        <p className="border-t border-line/60 px-3.5 py-2 text-[11px] text-ink-3 sm:px-4">plazafy.es todavía no está en Webs: se añade sola al reiniciar el panel.</p>
+      )}
+    </section>
+  );
 }
 
 // ---------------------------------------------------------------- Embudo

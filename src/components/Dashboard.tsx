@@ -166,7 +166,16 @@ export function Dashboard({ session, onLogout }: { session: Session; onLogout: (
             )}
           </>
         )}
-        {view === 'plazafy' && <PlazafyView now={now} />}
+        {view === 'plazafy' && (
+          <PlazafyView
+            now={now}
+            monitors={monitorsQuery.data}
+            onOpenWeb={(id) => {
+              setWebId(id);
+              setView('webs');
+            }}
+          />
+        )}
         {/* La oficina sigue viva en segundo plano para no perder el registro ni las animaciones. */}
         {view === 'webs' && (
           <WebsView

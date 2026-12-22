@@ -29,7 +29,7 @@ function duration(ms: number) {
  * Color de una barra de disponibilidad (estado reservado: siempre acompañado del texto en el tooltip).
  * Rojo si en ese tramo hubo un corte (o casi todo falló); amarillo, fallos sueltos.
  */
-function uptimeTone(uptime: number | null, hadOutage?: boolean): string {
+export function uptimeTone(uptime: number | null, hadOutage?: boolean): string {
   if (uptime === null) return 'bg-surface-3';
   if (hadOutage === true) return 'bg-bad';
   // Sin la lista de cortes (minibarras de la lista), una hora casi toda caída cuenta como corte.
@@ -42,7 +42,7 @@ function uptimeTone(uptime: number | null, hadOutage?: boolean): string {
  * Nombre de una web con la parte propia destacada y el dominio atenuado («bbdd» + «.midominio.com»):
  * si no cabe, lo que se recorta es lo que se repite en todas.
  */
-function SiteName({ name }: { name: string }) {
+export function SiteName({ name }: { name: string }) {
   const labels = name.split('.');
   if (labels.length <= 2) return <>{name}</>;
   return (

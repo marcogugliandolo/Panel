@@ -332,6 +332,16 @@ async function loadClients(): Promise<PlazafyBlock<PlazafyClients>> {
 
 // ---------------------------------------------------------------- Rutas
 
+/** Host de Plazafy (plazafy.es) si la sección está configurada; su web se vigila en Webs como las demás. */
+export function plazafyHost(): string | null {
+  if (!config.plazafy.panelKey) return null;
+  try {
+    return new URL(config.plazafy.url).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
 /*
  * La antigua lista de pendientes (tabla plazafy_tasks) ya no se usa. Si la tabla existe en la base de datos,
  * se deja como está.

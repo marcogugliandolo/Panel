@@ -9,6 +9,9 @@
  * las que llevan un día entero sin responder. Una web que funcionaba y se cae se queda (para eso
  * están los avisos); si sigue caída un día, se aparta.
  *
+ * Las webs «externas» (plazafy.es, que está alojada fuera, en Emergent) no pasan por ninguna de las dos reglas:
+ * se vigilan siempre, como las demás, aunque no estén en ningún NPM.
+ *
  * Las apartadas se comprueban cada 10 minutos y vuelven solas a la lista en cuanto responden (y,
  * con el primer ajuste, están bien en NPM). Con «Vigilar igualmente» se fija una web para que no se
  * aparte; con «Olvidar» se quita del todo. Sin datos de NPM, o si el panel no ha podido comprobar nada últimamente, no se toca nada.
@@ -50,9 +53,11 @@ interface DormantRow {
 interface Deps {
   monitors: { list(): Monitor[]; remove(id: number): void; add(name: string, url: string): number | null };
   npm: { npmStatus(hostname: string): 'active' | 'inactive' | 'absent' | null };
+  /** Hosts que se vigilan aunque no estén en NPM (y que nunca se apartan). */
+  external?: () => string[];
 }
 
-export function createWebScope(db: DB, { monitors, npm }: Deps) {
+export function createWebScope(db: DB, { monitors, npm, external = () => [] }: Deps) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS web_dormant (
@@ -101,10 +106,11 @@ export function createWebScope(db: DB, { monitors, npm }: Deps) {
   function outside(): Monitor[] | null {
     const list = monitors.list();
     if (!list.length) return [];
+    const externals = new Set(external());
     const out: Monitor[] = [];
     for (const m of list) {
       const host = hostOf(m.url);
-      if (!host) continue;
+      if (!host || externals.has(host)) continue;
       const st = npm.npmStatus(host);
       if (st === null) return null;
       if (st === 'absent') out.push(m);
@@ -115,12 +121,13 @@ export function createWebScope(db: DB, { monitors, npm }: Deps) {
   /** Qué hacer con cada web ahora mismo: quitarla (no está en NPM) o apartarla (y por qué). */
   function verdicts(now: number) {
     const keep = pinned();
+    const externals = new Set(external());
     const remove: Fact[] = [];
     const aside: { fact: Fact; reason: Reason }[] = [];
     const rows = facts.all(now - 30 * 60_000) as Fact[];
     for (const f of rows) {
       const host = hostOf(f.url);
-      if (!host) continue;
+      if (!host || externals.has(host)) continue;
       if (npmOnly()) {
         const st = npm.npmStatus(host);
         if (st === 'absent') {
