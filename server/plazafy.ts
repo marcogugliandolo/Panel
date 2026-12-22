@@ -12,7 +12,10 @@
  * registros ni en la base de datos del panel, y a la interfaz solo va lo que se pinta (los últimos 20, nunca teléfonos).
  */
 import express from 'express';
+import dns from 'node:dns';
+import net from 'node:net';
 import type { PlazafyBlock, PlazafyClientUser, PlazafyClients, PlazafyFunnelStep, PlazafySummary } from '../shared/plazafy';
+import type { Diagnosis, Monitor, RouteStep, RouteStepId } from '../shared/types';
 import { config } from './config';
 
 const TIMEOUT_MS = 15_000;
@@ -331,6 +334,194 @@ async function loadClients(): Promise<PlazafyBlock<PlazafyClients>> {
 }
 
 // ---------------------------------------------------------------- Rutas
+
+// ---------------------------------------------------------------- Ruta de una visita a plazafy.es
+
+/*
+ * plazafy.es no está en tus servidores: entra por Cloudflare y la sirve Emergent. Su ruta no tiene NPM ni
+ * contenedor, así que se comprueba lo que sí hay: DNS → Cloudflare → certificado → Emergent (la web) →
+ * la API de Plazafy → la base de datos (que la API pueda leer las plazas).
+ */
+const PROBE_MS = 10_000;
+
+interface Probe {
+  status: number;
+  ms: number;
+  json: boolean;
+  server: string;
+  body: string;
+}
+
+async function probe(url: string): Promise<Probe> {
+  const started = Date.now();
+  const response = await fetch(url, { headers: { 'User-Agent': USER_AGENT, Accept: '*/*' }, signal: AbortSignal.timeout(PROBE_MS) });
+  const body = await response.text().catch(() => '');
+  return {
+    status: response.status,
+    ms: Date.now() - started,
+    json: (response.headers.get('content-type') ?? '').includes('json'),
+    server: (response.headers.get('server') ?? '').toLowerCase(),
+    body: body.slice(0, 20_000),
+  };
+}
+
+const probeError = (error: unknown) => {
+  const name = (error as Error)?.name;
+  const cause = String(((error as { cause?: { code?: string } })?.cause?.code ?? '')).toUpperCase();
+  if (name === 'TimeoutError') return `no contesta en ${PROBE_MS / 1000} s`;
+  if (cause.includes('CERT') || cause.includes('SSL') || cause.includes('TLS')) return 'falla el certificado';
+  return 'no se puede conectar';
+};
+
+function connect(ip: string, port: number): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const started = Date.now();
+    const socket = net.connect({ host: ip, port, timeout: PROBE_MS });
+    socket.once('connect', () => {
+      socket.destroy();
+      resolve(Date.now() - started);
+    });
+    socket.once('timeout', () => {
+      socket.destroy();
+      reject(Object.assign(new Error('timeout'), { name: 'TimeoutError' }));
+    });
+    socket.once('error', (error) => {
+      socket.destroy();
+      reject(error);
+    });
+  });
+}
+
+const dayFormat = (t: number) => new Date(t).toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric' });
+
+export async function diagnosePlazafy(monitor: Monitor): Promise<Diagnosis> {
+  const url = new URL(monitor.url);
+  const base = `${url.protocol}//${url.host}`;
+  const port = Number(url.port) || (url.protocol === 'https:' ? 443 : 80);
+  const hosting = monitor.hostedBy || 'Emergent';
+  const steps: RouteStep[] = [];
+  const add = (id: RouteStepId, kind: string, label: string, status: RouteStep['status'], detail: string) => steps.push({ id, kind, label, status, detail });
+  const ROUTE: [RouteStepId, string, string][] = [
+    ['dns', 'DNS', 'DNS'],
+    ['server', 'Red', 'Cloudflare'],
+    ['tls', 'HTTPS', 'Certificado'],
+    ['proxy', 'Alojamiento', hosting],
+    ['container', 'Servidor', 'API'],
+    ['app', 'Datos', 'Base de datos'],
+  ];
+  const TITLES: Record<RouteStepId, string> = {
+    dns: 'Falla el DNS',
+    server: 'No se llega a Cloudflare',
+    tls: 'Falla el certificado',
+    proxy: `Falla ${hosting}`,
+    container: 'Falla la API de Plazafy',
+    app: 'Falla la base de datos',
+  };
+  const finish = (): Diagnosis => {
+    for (const [id, kind, label] of ROUTE) {
+      if (id === 'tls' && url.protocol !== 'https:') continue;
+      if (!steps.some((s) => s.id === id)) add(id, kind, label, 'skip', 'No se llega hasta aquí.');
+    }
+    const order = ROUTE.map(([id]) => id);
+    steps.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+    const failed = steps.find((s) => s.status === 'fail') ?? null;
+    const warned = steps.find((s) => s.status === 'warn') ?? null;
+    return {
+      at: Date.now(),
+      ok: !failed,
+      failedAt: failed?.id ?? null,
+      title: failed ? TITLES[failed.id] : warned ? 'Funciona, con algo raro' : 'La ruta completa funciona',
+      summary: failed ? failed.detail : warned ? warned.detail : `La web, la API y la base de datos de Plazafy responden. Está alojada en ${hosting}, fuera de tus servidores.`,
+      steps,
+      action: null,
+    };
+  };
+
+  /* 1. DNS */
+  let ips: string[];
+  try {
+    ips = net.isIP(url.hostname) ? [url.hostname] : await dns.promises.resolve4(url.hostname);
+    add('dns', 'DNS', 'DNS', 'ok', `${url.hostname} → ${ips.join(', ')}`);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    add('dns', 'DNS', 'DNS', 'fail', code === 'ENOTFOUND' || code === 'ENODATA' ? `${url.hostname} no tiene registro A: revisa el dominio en Cloudflare.` : 'Los servidores DNS no responden ahora mismo.');
+    return finish();
+  }
+
+  // La portada se pide ya: su cabecera dice si delante está Cloudflare.
+  const home = await probe(`${base}/`).catch((error: unknown) => error);
+  const homeOk = !(home instanceof Error) && typeof (home as Probe).status === 'number';
+
+  /* 2. Red de entrada (Cloudflare) */
+  const edge = homeOk && (home as Probe).server.includes('cloudflare') ? 'Cloudflare' : ips[0];
+  try {
+    const ms = await connect(ips[0], port);
+    add('server', 'Red', edge, 'ok', `Responde en el puerto ${port} (${ips[0]}, ${ms} ms).`);
+  } catch {
+    add('server', 'Red', edge, 'fail', `${ips[0]} no responde en el puerto ${port}: la entrada de la web no contesta.`);
+    return finish();
+  }
+
+  /* 3. Certificado */
+  if (url.protocol === 'https:') {
+    const cert = monitor.cert;
+    if (!homeOk && probeError(home) === 'falla el certificado') {
+      add('tls', 'HTTPS', 'Certificado', 'fail', 'La conexión segura falla: el certificado no es válido.');
+      return finish();
+    }
+    if (cert?.error) add('tls', 'HTTPS', 'Certificado', 'fail', cert.error);
+    else if (cert?.expiresAt && cert.expiresAt < Date.now()) add('tls', 'HTTPS', 'Certificado', 'fail', `Caducó el ${dayFormat(cert.expiresAt)}.`);
+    else if (cert?.expiresAt && cert.expiresAt - Date.now() < 14 * 86_400_000) add('tls', 'HTTPS', 'Certificado', 'warn', `Caduca pronto: el ${dayFormat(cert.expiresAt)}.`);
+    else add('tls', 'HTTPS', 'Certificado', 'ok', cert?.expiresAt ? `Válido hasta el ${dayFormat(cert.expiresAt)}${cert.issuer ? ` (${cert.issuer})` : ''}.` : 'La conexión segura funciona.');
+    if (steps.some((s) => s.status === 'fail')) return finish();
+  }
+
+  /* 4. Alojamiento: que Emergent sirva la web */
+  if (!homeOk) {
+    add('proxy', 'Alojamiento', hosting, 'fail', `${hosting} ${probeError(home)}: la web no carga.`);
+    return finish();
+  }
+  const page = home as Probe;
+  if (page.status >= 520 && page.status <= 530) {
+    add('proxy', 'Alojamiento', hosting, 'fail', `Cloudflare no consigue llegar a ${hosting} (HTTP ${page.status}): la web no carga.`);
+    return finish();
+  }
+  if (page.status >= 500) {
+    add('proxy', 'Alojamiento', hosting, 'fail', `${hosting} responde con un error (HTTP ${page.status}): la web no carga.`);
+    return finish();
+  }
+  add('proxy', 'Alojamiento', hosting, page.status >= 400 ? 'warn' : 'ok', page.status >= 400 ? `La portada responde HTTP ${page.status}.` : `Sirve la web en ${page.ms} ms.`);
+
+  /* 5. API de Plazafy (sin clave basta: si contesta en JSON, el servidor está vivo) */
+  const api = await probe(`${base}/api/panel/resumen`).catch((error: unknown) => error);
+  if (api instanceof Error || !(api as Probe).json || (api as Probe).status >= 500) {
+    const why = api instanceof Error ? probeError(api) : (api as Probe).status >= 500 ? `responde HTTP ${(api as Probe).status}` : 'no contesta (devuelve la página en vez de la API)';
+    add('container', 'Servidor', 'API', 'fail', `El servidor de Plazafy ${why}: la web carga, pero no se puede registrar, publicar ni reservar.`);
+    return finish();
+  }
+  add('container', 'Servidor', 'API', 'ok', `El servidor de Plazafy contesta en ${(api as Probe).ms} ms.`);
+
+  /* 6. Base de datos: que la API pueda leer las plazas */
+  const spots = await probe(`${base}/api/spots/featured`).catch((error: unknown) => error);
+  if (spots instanceof Error || (spots as Probe).status >= 500) {
+    const why = spots instanceof Error ? probeError(spots) : `HTTP ${(spots as Probe).status}`;
+    add('app', 'Datos', 'Base de datos', 'fail', `La API contesta, pero no puede leer las plazas (${why}): seguramente falla la base de datos.`);
+    return finish();
+  }
+  let count: number | null = null;
+  try {
+    const parsed = JSON.parse((spots as Probe).body);
+    count = Array.isArray(parsed) ? parsed.length : Array.isArray(parsed?.spots) ? parsed.spots.length : null;
+  } catch {
+    /* no es JSON */
+  }
+  if ((spots as Probe).status >= 400 || count === null) {
+    add('app', 'Datos', 'Base de datos', 'warn', `La lista de plazas responde HTTP ${(spots as Probe).status}, sin datos que leer.`);
+  } else {
+    add('app', 'Datos', 'Base de datos', 'ok', `Lee las plazas (${count === 1 ? '1 destacada' : `${count} destacadas`}) en ${(spots as Probe).ms} ms.`);
+  }
+  return finish();
+}
 
 /** Host de Plazafy (plazafy.es) si la sección está configurada; su web se vigila en Webs como las demás. */
 export function plazafyHost(): string | null {

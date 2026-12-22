@@ -171,6 +171,8 @@ export function createMonitorService(db: DB) {
   const webHistory = createWebHistory(db);
   /** Quien sabe seguir la ruta de una web (se conecta al arrancar, para no depender de NPM aquí). */
   let diagnoser: ((monitor: Monitor) => Promise<Diagnosis>) | null = null;
+  /** Dónde está alojada una web que no está en tus servidores (null si es tuya). */
+  let hostedBy: (url: string) => string | null = () => null;
   const diagnosing = new Set<number>();
   const running = new Set<number>();
   const lastRun = new Map<number, number>();
@@ -367,6 +369,7 @@ export function createMonitorService(db: DB) {
           }
         : null,
       diagnosis: parseDiagnosis(row.diagnosis),
+      hostedBy: hostedBy(row.url),
     };
   }
 
@@ -572,6 +575,10 @@ export function createMonitorService(db: DB) {
     webHistory,
     setDiagnoser(fn: (monitor: Monitor) => Promise<Diagnosis>) {
       diagnoser = fn;
+    },
+    /** Para las webs alojadas fuera (plazafy.es en Emergent): se dibujan y se diagnostican de otra forma. */
+    setHostedBy(fn: (url: string) => string | null) {
+      hostedBy = fn;
     },
     /** Empieza a vigilar una web (desde Nginx Proxy Manager). Devuelve su id, o null si ya se vigilaba. */
     add(name: string, url: string): number | null {

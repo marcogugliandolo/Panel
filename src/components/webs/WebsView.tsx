@@ -417,6 +417,7 @@ function WebDetail({ monitor, onChange, onRemoved, now }: { monitor: Monitor; on
           <a href={monitor.url} target="_blank" rel="noreferrer" className="mt-0.5 inline-flex max-w-full items-center gap-1 font-mono text-xs break-all text-ink-3 hover:text-ink">
             {monitor.url} <ExternalLink size={11} aria-hidden />
           </a>
+          {monitor.hostedBy && <p className="mt-0.5 text-[11px] text-ink-3">Alojada en {monitor.hostedBy}, fuera de tus servidores</p>}
         </div>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" loading={checking} onClick={check}>
@@ -509,23 +510,30 @@ function WebDetail({ monitor, onChange, onRemoved, now }: { monitor: Monitor; on
         <Stat label="Disponibilidad" value={uptime === null ? '—' : formatPercent(uptime, 2)} />
         <Stat label="Cortes" value={incidents.data ? String(list.length) : '—'} tone={list.some((i) => !i.endedAt) ? 'bad' : undefined} />
         <Stat label="Tiempo caída" value={incidents.data ? (downtime ? duration(downtime) : '0 min') : '—'} />
-        <Stat
-          label="Visitas reales fallidas"
-          value={traffic.data?.lastAt ? `${formatNumber(traffic.data.totals.failed)} de ${formatNumber(traffic.data.totals.requests)}` : '—'}
-        />
+        {monitor.hostedBy ? (
+          // Alojada fuera (plazafy.es en Emergent): sus visitas no pasan por tus proxys, así que no hay registros.
+          <Stat label="Respuesta media" value={monitor.avgLatency24h === null ? '—' : formatMs(monitor.avgLatency24h)} />
+        ) : (
+          <Stat
+            label="Visitas reales fallidas"
+            value={traffic.data?.lastAt ? `${formatNumber(traffic.data.totals.failed)} de ${formatNumber(traffic.data.totals.requests)}` : '—'}
+          />
+        )}
       </div>
 
       <Card title="Disponibilidad" aside={<span className="text-xs text-ink-3">Cada barra es un tramo del periodo</span>}>
         <UptimeBars points={history.data?.points ?? null} bucketMs={history.data?.bucketMs ?? 0} incidents={list} range={range} now={now} />
       </Card>
 
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-2">
+      <div className={cn('grid grid-cols-[minmax(0,1fr)] gap-4', !monitor.hostedBy && 'xl:grid-cols-2')}>
         <Card title="Cortes" aside={<span className="text-xs text-ink-3">Dos fallos seguidos abren un corte</span>}>
           <IncidentList incidents={incidents.data} now={now} />
         </Card>
-        <Card title="Visitas reales" aside={<span className="text-xs text-ink-3">De los registros del proxy</span>}>
-          <TrafficChart traffic={traffic.data} range={range} now={now} />
-        </Card>
+        {!monitor.hostedBy && (
+          <Card title="Visitas reales" aside={<span className="text-xs text-ink-3">De los registros del proxy</span>}>
+            <TrafficChart traffic={traffic.data} range={range} now={now} />
+          </Card>
+        )}
       </div>
     </div>
   );

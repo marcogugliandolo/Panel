@@ -12,7 +12,7 @@ import { createDiagnoser } from './diagnose';
 import { createDiscovery } from './discovery';
 import { createWebScope } from './webScope';
 import { createPortainerScan } from './portainerScan';
-import { createPlazafyService, plazafyHost } from './plazafy';
+import { createPlazafyService, diagnosePlazafy, plazafyHost } from './plazafy';
 import { createLayoutRouter } from './routes/layout';
 import { createPortainerRouter } from './routes/portainer';
 import { createIngestHandler, createStatsRouter } from './routes/stats';
@@ -43,7 +43,10 @@ async function main() {
   const npm = createNpmService(db, monitors);
   const portainerScan = createPortainerScan(db, (samples) => monitors.webHistory.addTraffic(samples));
   npm.setExtraDetected(() => portainerScan.npmServers());
-  monitors.setDiagnoser(createDiagnoser(db, npm, portainerScan));
+  const diagnose = createDiagnoser(db, npm, portainerScan);
+  // plazafy.es está en Emergent (fuera de tus servidores): su ruta se comprueba a su manera.
+  monitors.setHostedBy((url) => (plazafyHost() && URL.canParse(url) && new URL(url).hostname.toLowerCase() === plazafyHost() ? 'Emergent' : null));
+  monitors.setDiagnoser((monitor) => (monitor.hostedBy ? diagnosePlazafy(monitor) : diagnose(monitor)));
   // plazafy.es está alojada fuera (Emergent): se vigila aunque no esté en ningún NPM.
   const webScope = createWebScope(db, { monitors, npm, external: () => (plazafyHost() ? [plazafyHost()!] : []) });
   const discovery = createDiscovery(db, monitors, npm, { npmOnly: webScope.npmOnly });

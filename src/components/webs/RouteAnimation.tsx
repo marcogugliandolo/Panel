@@ -1,4 +1,4 @@
-import { AppWindow, Globe, LockKeyhole, MonitorSmartphone, Package, Server, Waypoints } from 'lucide-react';
+import { AppWindow, Braces, Cloud, Database, Globe, LockKeyhole, MonitorSmartphone, Package, Server, Waypoints } from 'lucide-react';
 import { useEffect, useMemo, useRef } from 'react';
 import { useWidth } from '../../lib/hooks';
 import type { Diagnosis, RouteStep, RouteStepId } from '../../../shared/types';
@@ -30,6 +30,13 @@ const KIND: Record<NodeId, string> = {
   proxy: 'Proxy',
   container: 'Contenedor',
   app: 'Aplicación',
+};
+/** Iconos de los pasos de una web alojada fuera (plazafy.es en Emergent), por lo que es cada paso. */
+const KIND_ICONS: Record<string, typeof Globe> = {
+  Red: Cloud,
+  Alojamiento: Server,
+  Servidor: Braces,
+  Datos: Database,
 };
 /** Pasos que se enseñan cuando aún no hay diagnóstico. */
 const PLACEHOLDER: RouteStepId[] = ['dns', 'server', 'tls', 'proxy', 'container', 'app'];
@@ -73,7 +80,7 @@ export function RouteAnimation({
 }) {
   const nodes = useMemo<RouteNode[]>(() => {
     const steps: RouteNode[] = diagnosis
-      ? diagnosis.steps.map((s) => ({ id: s.id, kind: KIND[s.id], label: s.label, status: s.status, detail: s.detail }))
+      ? diagnosis.steps.map((s) => ({ id: s.id, kind: s.kind ?? KIND[s.id], label: s.label, status: s.status, detail: s.detail }))
       : PLACEHOLDER.map((id) => ({ id, kind: KIND[id], label: KIND[id], status: 'skip' as const, detail: '' }));
     return [{ id: 'visitor', kind: KIND.visitor, label: 'Tú / visitas', status: diagnosis ? 'ok' : 'skip', detail: 'Desde aquí sale la visita (el panel).' }, ...steps];
   }, [diagnosis]);
@@ -201,7 +208,7 @@ export function RouteAnimation({
 
           {/* Pasos */}
           {nodes.map((n, i) => {
-            const Icon = ICONS[n.id];
+            const Icon = KIND_ICONS[n.kind] ?? ICONS[n.id];
             const after = failIndex !== -1 && i > failIndex;
             const isSel = selected === n.id;
             const c = at(i);

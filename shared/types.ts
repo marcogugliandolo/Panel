@@ -162,6 +162,8 @@ export interface MonitorCheck {
 export type RouteStepId = 'dns' | 'server' | 'tls' | 'proxy' | 'container' | 'app';
 export interface RouteStep {
   id: RouteStepId;
+  /** Qué es el paso, si no es el de siempre («Alojamiento», «API»…): para webs alojadas fuera de tus servidores. */
+  kind?: string;
   /** Nombre corto del paso: «DNS», «Oracle», «Nginx Proxy Manager», «kreapc»… */
   label: string;
   /** ok: funciona · fail: aquí se rompe · warn: funciona con algo raro · skip: no se ha podido comprobar o no se llegó */
@@ -202,6 +204,8 @@ export interface Monitor {
   } | null;
   /** Último diagnóstico de la ruta (se hace solo cuando la web cae, o a mano). */
   diagnosis: Diagnosis | null;
+  /** Dónde está alojada si no es en tus servidores (plazafy.es → «Emergent»): no tiene NPM ni contenedor propio. */
+  hostedBy?: string | null;
 }
 
 export interface MonitorInput {
