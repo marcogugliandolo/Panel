@@ -149,13 +149,20 @@ function ClientsBlock({ block, now }: { block: PlazafyBlock<PlazafyClients>; now
       </div>
 
       <p className="text-[11px] leading-relaxed text-ink-3">
-        {c.internalExcluded !== null &&
-          `${c.internalExcluded === 1 ? '1 cuenta interna excluida' : `${num(c.internalExcluded)} cuentas internas excluidas`} (admin y Plazafy Demo). `}
+        {excludedNote(c.internalExcluded, c.testExcluded)}
         {c.generatedAt && `Resumen generado por Plazafy a las ${clock(c.generatedAt)}.`}
       </p>
       {block.warnings?.map((w) => <WarnBox key={w} message={w} />)}
     </div>
   );
+}
+
+/** «Sin contar 3 cuentas internas (admin y Plazafy Demo) y 3 tuyas o de prueba. » */
+function excludedNote(internal: number | null, tests: number): string {
+  const parts: string[] = [];
+  if (internal) parts.push(`${internal === 1 ? '1 cuenta interna' : `${num(internal)} cuentas internas`} (admin y Plazafy Demo)`);
+  if (tests) parts.push(`${tests === 1 ? '1 cuenta tuya o de prueba' : `${num(tests)} cuentas tuyas o de prueba`}`);
+  return parts.length ? `Sin contar ${parts.join(' y ')}. ` : '';
 }
 
 // ---------------------------------------------------------------- Embudo
@@ -168,8 +175,8 @@ function Funnel({ funnel }: { funnel: PlazafyClients['funnel'] }) {
     <ol className="space-y-3">
       {funnel.steps.map((step, i) => {
         const value = valueOf(step);
-        const previous = i > 0 ? valueOf(funnel.steps[i - 1]) : null;
-        const share = value !== null && previous ? (value / previous) * 100 : null;
+        // Todos los porcentajes sobre el primer paso, igual que el ancho de las barras.
+        const share = i > 0 && value !== null && base > 0 ? (value / base) * 100 : null;
         const width = value !== null && base > 0 ? Math.max(value > 0 ? 3 : 0, (value / base) * 100) : 0;
         return (
           <li key={step.key}>

@@ -102,6 +102,8 @@ Los valores de `${...}` se rellenan en la sección **Environment variables** del
 | `DISCOVERY_CRTSH_URL` / `DISCOVERY_CERTSPOTTER_URL` | `https://crt.sh` / `https://api.certspotter.com` | Dónde consultar los certificados al buscar tus webs (solo para cambiarlo si usas un espejo). |
 | `PLAZAFY_PANEL_KEY` | vacío | Sección Plazafy: clave del resumen de solo lectura de Plazafy (`GET /api/panel/resumen`, cabecera `X-Panel-Key`). Tiene que ser la misma que la configurada en Plazafy. Sin ella la sección sale como «Sin configurar». |
 | `PLAZAFY_URL` | `https://plazafy.es` | Dirección de Plazafy. |
+| `PLAZAFY_EXCLUDE_DOMAINS` | `plazafy.app,plazafy.es,marcogugliandolo.com` | Dominios cuyas cuentas son internas y no se cuentan como clientes (ni en las cifras, ni en el embudo, ni en la lista). Los correos con `+prueba` o `+test` tampoco cuentan. Vacío para no quitar ninguno por dominio. |
+| `PLAZAFY_EXCLUDE_EMAILS` | vacío | Correos sueltos que tampoco son clientes (tus cuentas de prueba), separados por comas. |
 | `MAILCHIMP_API_KEY` / `MAILCHIMP_SERVER` | vacío | Opcional: clave API de Mailchimp (**Perfil › Extras › Claves API**) y su servidor (lo que va tras el guion de la clave, p. ej. `us15`; si no se pone, se saca de la clave). Solo se usa para saber qué clientes llegaron por los anuncios de Meta. |
 | `MAILCHIMP_LIST_ID` / `MAILCHIMP_LIST_NAME` | vacío / `Alojamiento plazas de garaje` | Lista de Mailchimp: por su id o, si no, por su nombre. |
 | `MAILCHIMP_OWNERS_TAG` | `Propietarios` | Etiqueta de Mailchimp de los que dejaron sus datos en el formulario de los anuncios de Meta. |

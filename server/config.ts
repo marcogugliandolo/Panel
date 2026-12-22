@@ -5,6 +5,14 @@ function positiveNumber(name: string, fallback: number): number {
   return Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
+/** «a, B ,c» → ['a', 'b', 'c'] (en minúsculas y sin vacíos). */
+function listOf(value: string): string[] {
+  return value
+    .split(',')
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean);
+}
+
 export const config = {
   port: positiveNumber('PORT', 3000),
   isProduction: process.env.NODE_ENV === 'production',
@@ -42,6 +50,11 @@ export const config = {
     cacheMs: positiveNumber('PLAZAFY_CACHE_MINUTES', 10) * 60_000,
     url: (process.env.PLAZAFY_URL || 'https://plazafy.es').trim().replace(/\/+$/, ''),
     panelKey: (process.env.PLAZAFY_PANEL_KEY || '').trim(),
+    // Cuentas propias y de prueba que no se cuentan como clientes (además de las que ya quita Plazafy).
+    // Correos exactos, separados por comas.
+    excludeEmails: listOf(process.env.PLAZAFY_EXCLUDE_EMAILS || ''),
+    // Dominios cuyas cuentas son internas (las de Plazafy y la tuya).
+    excludeDomains: listOf(process.env.PLAZAFY_EXCLUDE_DOMAINS ?? 'plazafy.app,plazafy.es,marcogugliandolo.com'),
     // Mailchimp, opcional: solo para saber qué clientes llegaron por el formulario de los anuncios de Meta.
     mailchimpKey: (process.env.MAILCHIMP_API_KEY || '').trim(),
     // Si no se pone, se saca del final de la clave (…-us15).

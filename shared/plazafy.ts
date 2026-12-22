@@ -48,6 +48,8 @@ export interface PlazafyClients {
   revenue: number | null;
   /** Cuentas internas que Plazafy no cuenta (admin, Plazafy Demo). */
   internalExcluded: number | null;
+  /** Cuentas propias o de prueba que el panel quita además (PLAZAFY_EXCLUDE_EMAILS y PLAZAFY_EXCLUDE_DOMAINS). */
+  testExcluded: number;
   /** Cuándo generó Plazafy el resumen. */
   generatedAt: number | null;
   funnel: {

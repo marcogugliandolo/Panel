@@ -2,7 +2,8 @@
  * Sección Plazafy: los clientes de plazafy.es (cifras de la plataforma, embudo de trazabilidad y últimos registrados).
  *
  * Los datos salen de un único endpoint de solo lectura de Plazafy, GET /api/panel/resumen, protegido con la cabecera
- * X-Panel-Key (PLAZAFY_PANEL_KEY). Plazafy ya quita las cuentas internas (admin y «Plazafy Demo").
+ * X-Panel-Key (PLAZAFY_PANEL_KEY). Plazafy ya quita las cuentas internas (admin y «Plazafy Demo"); el panel quita
+ * además las propias y de prueba (PLAZAFY_EXCLUDE_EMAILS, PLAZAFY_EXCLUDE_DOMAINS y los correos con «+prueba»).
  *
  * Mailchimp es opcional: si está configurado, se cruzan los correos con los de la etiqueta de los propietarios
  * (los que dejaron sus datos en el formulario de los anuncios de Meta) para saber quién vino de ahí.
@@ -231,6 +232,22 @@ function readClient(raw: any): RawClient {
   };
 }
 
+/**
+ * Cuenta propia o de prueba: un correo de la lista, de un dominio interno, o con «+prueba» / «+test»
+ * (las direcciones de prueba de Gmail, como nombre+prueba@gmail.com).
+ */
+function isTestAccount(email: string | null): boolean {
+  if (!email) return false;
+  const { excludeEmails, excludeDomains } = config.plazafy;
+  if (excludeEmails.includes(email)) return true;
+  const [local, domain] = email.split('@');
+  if (domain && excludeDomains.some((d) => domain === d || domain.endsWith(`.${d}`))) return true;
+  return /\+(prueba|test)/.test(local ?? '');
+}
+
+/** Resta sin bajar de cero; null si Plazafy no dio la cifra. */
+const minus = (value: number | null, less: number) => (value === null ? null : Math.max(0, value - less));
+
 async function loadClients(): Promise<PlazafyBlock<PlazafyClients>> {
   const { panelKey, mailchimpKey, mailchimpServer } = config.plazafy;
   if (!panelKey) return { state: 'unconfigured', missing: ['PLAZAFY_PANEL_KEY'] };
@@ -246,9 +263,14 @@ async function loadClients(): Promise<PlazafyBlock<PlazafyClients>> {
       : Promise.resolve({ contacts: null, note: null }),
   ]);
 
-  const list = (Array.isArray(summary?.clientes) ? (summary.clientes as any[]) : []).map(readClient);
-  list.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
-  const users = numOrNull(summary?.usuarios?.total) ?? list.length;
+  const everyone = (Array.isArray(summary?.clientes) ? (summary.clientes as any[]) : []).map(readClient);
+  everyone.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+  // Las cuentas propias y de prueba no son clientes: fuera de la lista, del embudo y de las cifras.
+  const tests = everyone.filter((c) => isTestAccount(c.email));
+  const list = everyone.filter((c) => !isTestAccount(c.email));
+  const now = Date.now();
+  const testsSince = (days: number) => tests.filter((c) => c.createdAt !== null && c.createdAt >= now - days * 86_400_000).length;
+  const users = minus(numOrNull(summary?.usuarios?.total), tests.length) ?? list.length;
   const warnings: string[] = [];
   // El resumen trae como mucho 500 clientes: si hay más, el embudo cuenta solo esos.
   const partial = list.length < users;
@@ -290,14 +312,15 @@ async function loadClients(): Promise<PlazafyBlock<PlazafyClients>> {
     state: 'ok',
     data: {
       users,
-      new7d: numOrNull(summary?.usuarios?.nuevos_7d),
-      new30d: numOrNull(summary?.usuarios?.nuevos_30d),
+      new7d: minus(numOrNull(summary?.usuarios?.nuevos_7d), testsSince(7)),
+      new30d: minus(numOrNull(summary?.usuarios?.nuevos_30d), testsSince(30)),
       spots: numOrNull(summary?.plazas?.total),
       visibleSpots: numOrNull(summary?.plazas?.visibles),
       bookings: numOrNull(summary?.reservas?.total),
       confirmedBookings: numOrNull(summary?.reservas?.confirmadas),
       revenue: numOrNull(summary?.ingresos),
       internalExcluded: numOrNull(summary?.internos_excluidos),
+      testExcluded: tests.length,
       generatedAt: parseTime(summary?.generado),
       funnel: { mailchimp: Boolean(contacts), metaNote: meta.note, steps: funnelSteps },
       recent,
