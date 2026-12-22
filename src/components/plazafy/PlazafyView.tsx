@@ -436,10 +436,10 @@ const isMainWeb = (m: Monitor) => m.name.toLowerCase() === 'plazafy.es';
  */
 /** Estado de un bloque de datos para la lista de «Estado». */
 function sourceRow(block: PlazafyBlock<unknown> | null): { tone: Tone; label: string; detail: string | null } {
-  if (!block) return { tone: 'idle', label: 'Comprobando', detail: null };
-  if (block.state === 'ok') return { tone: 'ok', label: 'Responde', detail: null };
-  if (block.state === 'error') return { tone: 'bad', label: 'No responde', detail: block.error };
-  if (block.state === 'setup') return { tone: 'warn', label: 'Falta configurar', detail: block.message };
+  if (!block) return { tone: 'idle', label: '…', detail: null };
+  if (block.state === 'ok') return { tone: 'ok', label: 'OK', detail: null };
+  if (block.state === 'error') return { tone: 'bad', label: 'Falla', detail: block.error };
+  if (block.state === 'setup') return { tone: 'warn', label: 'Revisar', detail: block.message };
   return { tone: 'idle', label: 'Sin configurar', detail: `Falta ${block.missing.join(' y ')} en el stack del panel.` };
 }
 
@@ -530,9 +530,15 @@ function StatusPanel({
               <span className={cn('size-2 shrink-0 rounded-full', DOT[d.tone])} aria-hidden />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[13px] leading-5 text-ink">{d.name}</span>
-                <span className={cn('block text-[11px] leading-4 break-words', d.tone === 'bad' ? 'font-medium text-bad' : d.tone === 'warn' ? 'text-warn' : 'text-ink-3')}>
-                  {d.detail ? `${d.label} · ${d.detail}` : d.label}
-                </span>
+                {d.detail && <span className={cn('block text-[11px] leading-4 break-words', d.tone === 'bad' ? 'text-bad' : d.tone === 'warn' ? 'text-warn' : 'text-ink-3')}>{d.detail}</span>}
+              </span>
+              <span
+                className={cn(
+                  'shrink-0 font-mono text-[12px] font-semibold',
+                  d.tone === 'ok' ? 'text-ok' : d.tone === 'bad' ? 'text-bad' : d.tone === 'warn' ? 'text-warn' : 'text-ink-3',
+                )}
+              >
+                {d.label}
               </span>
             </div>
           </li>
