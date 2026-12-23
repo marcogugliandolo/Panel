@@ -61,6 +61,8 @@ export interface PlazafyClients {
   };
   /** Últimos registrados, el más reciente primero. */
   recent: PlazafyClientUser[];
+  /** Todos los que tienen algo pendiente (sin plaza, o con plaza pero sin cobros), el más reciente primero. */
+  pending?: PlazafyClientUser[];
   /** Cómo van los clientes (sin las cuentas propias ni de prueba). */
   progress: {
     /** Registrados desde las 00:00 (hora del servidor del panel). */

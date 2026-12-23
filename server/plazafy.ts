@@ -327,7 +327,7 @@ async function loadClients(): Promise<PlazafyBlock<PlazafyClients>> {
     { key: 'booking', label: 'Con alguna reserva', meta: fromMeta?.[3] ?? null, total: all[3] },
   ];
 
-  const recent: PlazafyClientUser[] = list.slice(0, RECENT_CLIENTS).map((c) => {
+  const toUser = (c: RawClient): PlazafyClientUser => {
     const fromAds = Boolean(c.email && contacts?.has(c.email));
     return {
       createdAt: c.createdAt,
@@ -340,7 +340,10 @@ async function loadClients(): Promise<PlazafyBlock<PlazafyClients>> {
       chargesEnabled: c.charges,
       bookings: c.bookings,
     };
-  });
+  };
+  const recent: PlazafyClientUser[] = list.slice(0, RECENT_CLIENTS).map(toUser);
+  // Los filtros «Sin plaza» y «Sin cobros» enseñan a todos, no solo a los últimos registrados.
+  const pending: PlazafyClientUser[] = list.filter((c) => c.spots === 0 || !c.charges).map(toUser);
 
   return {
     state: 'ok',
@@ -358,6 +361,7 @@ async function loadClients(): Promise<PlazafyBlock<PlazafyClients>> {
       generatedAt: parseTime(summary?.generado),
       funnel: { mailchimp: Boolean(contacts), metaNote: meta.note, steps: funnelSteps },
       recent,
+      pending,
       progress: {
         today: list.filter((c) => c.createdAt !== null && c.createdAt >= startOfToday(now)).length,
         withoutSpot: list.filter((c) => c.spots === 0).length,

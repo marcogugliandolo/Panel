@@ -1,4 +1,4 @@
-import { AlertTriangle, ChevronLeft, ChevronRight, ExternalLink, Maximize2, Megaphone, RefreshCw, Settings2, X } from 'lucide-react';
+import { AlertTriangle, ChevronLeft, ChevronRight, Copy, ExternalLink, Maximize2, Megaphone, RefreshCw, Settings2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PlazafyAd, PlazafyAds, PlazafyAdsMetrics, PlazafyBlock, PlazafyClientUser, PlazafyClients } from '../../../shared/plazafy';
 import type { Monitor } from '../../../shared/types';
@@ -337,13 +337,41 @@ const CLIENT_FILTERS: { value: ClientFilter; label: string; test: (c: PlazafyCli
   { value: 'noCharges', label: 'Sin cobros', test: (c) => c.spots > 0 && !c.chargesEnabled },
 ];
 
+/** «Sin plaza» y «Sin cobros» miran a todos los clientes (pending); «Todos» y «Nuevos», a los últimos registrados. */
+const IS_PENDING_FILTER = (value: ClientFilter) => value === 'noSpot' || value === 'noCharges';
+
 function ClientsBlock({ block, now }: { block: PlazafyBlock<PlazafyClients>; now: number }) {
   const [filter, setFilter] = useState<ClientFilter>('all');
+  const toast = useToast();
   if (block.state !== 'ok') return <BlockNotice block={block} missingHint={CLIENTS_HINT} />;
 
   const c = block.data;
+  const source = (value: ClientFilter) => (IS_PENDING_FILTER(value) && c.pending ? c.pending : c.recent);
   const active = CLIENT_FILTERS.find((f) => f.value === filter) ?? CLIENT_FILTERS[0];
-  const shown = c.recent.filter((client) => active.test(client, now));
+  const shown = source(active.value).filter((client) => active.test(client, now));
+  const pendingView = IS_PENDING_FILTER(active.value) && Boolean(c.pending);
+  const emails = [...new Set(shown.map((client) => client.email).filter((e): e is string => Boolean(e)))];
+  const title = !pendingView ? 'Últimos registrados' : active.value === 'noSpot' ? 'Sin plaza publicada' : 'Sin cobros activos';
+  const subtitle = pendingView
+    ? `Todos los registrados en este grupo (${num(shown.length)})`
+    : c.recent.length
+      ? `Los ${c.recent.length} más recientes`
+      : undefined;
+  const copyAction =
+    pendingView && emails.length > 0 ? (
+      <Button
+        size="sm"
+        icon={<Copy size={14} aria-hidden />}
+        onClick={() =>
+          navigator.clipboard
+            .writeText(emails.join(', '))
+            .then(() => toast(emails.length === 1 ? 'Correo copiado' : `${emails.length} correos copiados`))
+            .catch(() => toast('No se pudieron copiar', 'bad'))
+        }
+      >
+        Copiar correos
+      </Button>
+    ) : undefined;
   return (
     <div className="space-y-4">
       <FigureStrip
@@ -359,14 +387,14 @@ function ClientsBlock({ block, now }: { block: PlazafyBlock<PlazafyClients>; now
       />
 
       <div className="grid items-start gap-3 sm:gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <Panel title="Últimos registrados" subtitle={c.recent.length ? `Los ${c.recent.length} más recientes` : undefined}>
+        <Panel title={title} subtitle={subtitle} action={copyAction}>
           {c.recent.length === 0 ? (
             <p className="rounded-lg border border-dashed border-line px-4 py-5 text-center text-[13px] text-ink-3">Todavía no hay clientes registrados.</p>
           ) : (
             <>
               <div className="mb-3 flex flex-wrap gap-1.5" role="group" aria-label="Filtrar clientes">
                 {CLIENT_FILTERS.map((f) => {
-                  const n = c.recent.filter((client) => f.test(client, now)).length;
+                  const n = source(f.value).filter((client) => f.test(client, now)).length;
                   const on = f.value === filter;
                   return (
                     <button
@@ -386,7 +414,7 @@ function ClientsBlock({ block, now }: { block: PlazafyBlock<PlazafyClients>; now
                 })}
               </div>
               {shown.length === 0 ? (
-                <p className="rounded-lg border border-dashed border-line px-4 py-4 text-center text-[13px] text-ink-3">Ninguno de los últimos registrados está en este grupo.</p>
+                <p className="rounded-lg border border-dashed border-line px-4 py-4 text-center text-[13px] text-ink-3">{pendingView ? 'Nadie está en este grupo.' : 'Ninguno de los últimos registrados está en este grupo.'}</p>
               ) : (
                 <ul className="grid gap-2 sm:grid-cols-2">
                   {shown.map((client, i) => (
