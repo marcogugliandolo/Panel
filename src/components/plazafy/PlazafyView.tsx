@@ -1,4 +1,4 @@
-import { AlertTriangle, ChevronLeft, ChevronRight, Copy, ExternalLink, Maximize2, Megaphone, RefreshCw, Settings2, X } from 'lucide-react';
+import { AlertTriangle, Bot, ChevronLeft, ChevronRight, Copy, ExternalLink, Maximize2, Megaphone, RefreshCw, Settings2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PlazafyAd, PlazafyAds, PlazafyAdsMetrics, PlazafyBlock, PlazafyClientUser, PlazafyClients } from '../../../shared/plazafy';
 import type { Monitor } from '../../../shared/types';
@@ -9,6 +9,7 @@ import { MONITOR_META, type Tone } from '../../lib/status';
 import { cn } from '../../lib/utils';
 import { Button, Spinner, useToast } from '../ui';
 import { SiteName, uptimeTone } from '../webs/WebsView';
+import { AGENTS, activeAgents, agentStatus, nextRun } from './agents';
 
 /** El servidor guarda los datos unos minutos: pedirlos más a menudo no trae nada nuevo. */
 const POLL_MS = 2 * 60_000;
@@ -46,13 +47,13 @@ const shortDay = (timestamp: number) => new Date(timestamp).toLocaleDateString('
 
 // ---------------------------------------------------------------- Vista
 
-type Tab = 'resumen' | 'clientes' | 'anuncios';
+type Tab = 'resumen' | 'clientes' | 'anuncios' | 'agentes';
 const TAB_KEY = 'panel.plazafy.tab';
 
 function savedTab(): Tab {
   try {
     const value = localStorage.getItem(TAB_KEY);
-    if (value === 'resumen' || value === 'clientes' || value === 'anuncios') return value;
+    if (value === 'resumen' || value === 'clientes' || value === 'anuncios' || value === 'agentes') return value;
   } catch {
     /* sin almacenamiento: se empieza por el resumen */
   }
@@ -93,6 +94,7 @@ export function PlazafyView({ now, monitors, onOpenWeb }: { now: number; monitor
     { value: 'resumen', label: 'Resumen' },
     { value: 'clientes', label: 'Clientes', badge: clients?.progress?.today ? `+${num(clients.progress.today)}` : undefined },
     { value: 'anuncios', label: 'Anuncios', badge: ads?.state === 'ok' ? num(ads.data.ads.length) : undefined },
+    { value: 'agentes', label: 'Agentes', badge: num(activeAgents) },
   ];
 
   return (
@@ -124,7 +126,7 @@ export function PlazafyView({ now, monitors, onOpenWeb }: { now: number; monitor
           </p>
         </header>
 
-        <nav role="tablist" aria-label="Secciones de Plazafy" className="grid grid-cols-3 gap-0.5 rounded-xl border border-line bg-bg p-1 sm:inline-grid sm:w-auto sm:min-w-[420px]">
+        <nav role="tablist" aria-label="Secciones de Plazafy" className="grid grid-cols-4 gap-0.5 rounded-xl border border-line bg-bg p-1 sm:inline-grid sm:w-auto sm:min-w-[540px]">
           {tabs.map((t) => (
             <button
               key={t.value}
@@ -133,7 +135,7 @@ export function PlazafyView({ now, monitors, onOpenWeb }: { now: number; monitor
               aria-selected={tab === t.value}
               onClick={() => choose(t.value)}
               className={cn(
-                'inline-flex h-9 items-center justify-center gap-1.5 rounded-lg px-3 text-[13px] font-medium transition-colors',
+                'inline-flex h-9 min-w-0 items-center justify-center gap-1 rounded-lg px-1 text-[12.5px] font-medium transition-colors sm:gap-1.5 sm:px-3 sm:text-[13px]',
                 tab === t.value ? 'bg-surface-3 text-ink shadow-sm' : 'text-ink-3 hover:text-ink-2',
               )}
             >
@@ -153,7 +155,7 @@ export function PlazafyView({ now, monitors, onOpenWeb }: { now: number; monitor
           query.error ? <ErrorBox message={query.error} /> : <Spinner label="Consultando Plazafy" />
         ) : tab === 'resumen' ? (
           <div className="space-y-4">
-            <StatusPanel monitors={monitors} block={block} ads={ads} onOpenWeb={onOpenWeb} />
+            <StatusPanel monitors={monitors} block={block} ads={ads} onOpenWeb={onOpenWeb} onOpenAgents={() => choose('agentes')} />
             <div className="grid items-start gap-3 sm:gap-4 lg:grid-cols-2">
               {block && <ClientsSummary block={block} now={now} onOpen={() => choose('clientes')} />}
               {ads && <AdsSummary block={ads} clients={clients} onOpen={() => choose('anuncios')} />}
@@ -161,6 +163,8 @@ export function PlazafyView({ now, monitors, onOpenWeb }: { now: number; monitor
           </div>
         ) : tab === 'clientes' ? (
           block && <ClientsBlock block={block} now={now} />
+        ) : tab === 'agentes' ? (
+          <AgentsBlock ads={ads} now={now} />
         ) : (
           ads && <AdsBlock block={ads} clients={clients} />
         )}
@@ -476,11 +480,13 @@ function StatusPanel({
   block,
   ads,
   onOpenWeb,
+  onOpenAgents,
 }: {
   monitors: Monitor[] | null;
   block: PlazafyBlock<PlazafyClients> | null;
   ads: PlazafyBlock<PlazafyAds> | null;
   onOpenWeb: (id: number) => void;
+  onOpenAgents: () => void;
 }) {
   const bars = usePolling(() => api.webBars(), 60_000);
   const webs = useMemo(
@@ -498,6 +504,9 @@ function StatusPanel({
     { name: 'Datos de clientes', ...sourceRow(block) },
     { name: 'Datos de anuncios', ...sourceRow(ads) },
   ];
+  // Los anuncios rechazados ya cuentan en «Datos de anuncios» y en su resumen: aquí solo se señalan, sin sumar otro aviso.
+  const adsAgent = agentStatus(AGENTS[0], ads);
+  const agentsTone: Tone = adsAgent.tone === 'warn' ? 'warn' : 'ok';
 
   const down = webs.filter((m) => m.status === 'down').length + sources.filter((d) => d.tone === 'bad').length;
   const warn = webs.filter((m) => m.status === 'warning').length + sources.filter((d) => d.tone === 'warn').length;
@@ -571,6 +580,24 @@ function StatusPanel({
             </div>
           </li>
         ))}
+        <li className="border-t border-line/60 first:border-t-0">
+          <button
+            type="button"
+            onClick={onOpenAgents}
+            title="Ver los agentes"
+            className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left transition-colors hover:bg-white/[0.03] sm:px-4"
+          >
+            <span className={cn('size-2 shrink-0 rounded-full', DOT[agentsTone])} aria-hidden />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[13px] leading-5 text-ink">Agentes</span>
+              <span className={cn('block truncate text-[11px] leading-4', agentsTone === 'warn' ? 'text-warn' : 'text-ink-3')}>
+                {agentsTone === 'warn' ? (adsAgent.detail ?? 'Revisar') : `${num(activeAgents)} funcionando solos`}
+              </span>
+            </span>
+            <span className={cn('shrink-0 font-mono text-[12px] font-semibold', agentsTone === 'warn' ? 'text-warn' : 'text-ok')}>{agentsTone === 'warn' ? 'Aviso' : 'OK'}</span>
+            <ChevronRight size={14} className="shrink-0 text-ink-3" aria-hidden />
+          </button>
+        </li>
       </ul>
       {monitors !== null && !webs.some(isMainWeb) && (
         <p className="border-t border-line/60 px-3.5 py-2 text-[11px] text-ink-3 sm:px-4">plazafy.es todavía no está en Webs: se añade sola al reiniciar el panel.</p>
@@ -1004,6 +1031,46 @@ function AdViewer({
         </footer>
       </div>
     </dialog>
+  );
+}
+
+// ---------------------------------------------------------------- Agentes
+
+/** Las tareas automáticas de Claude para Plazafy: qué hace cada una, cuándo le toca y si va bien. */
+function AgentsBlock({ ads, now }: { ads: PlazafyBlock<PlazafyAds> | null; now: number }) {
+  return (
+    <Panel title="Agentes" subtitle="Trabajan solos y no publican, mandan ni cambian nada sin tu sí.">
+      <ul className="grid gap-2 sm:gap-3 lg:grid-cols-2">
+        {AGENTS.map((agent) => {
+          const status = agentStatus(agent, ads);
+          const next = nextRun(agent, now);
+          return (
+            <li key={agent.key} className="min-w-0 rounded-lg border border-line bg-bg/60 px-3 py-2.5">
+              <div className="flex min-w-0 items-center justify-between gap-2">
+                <p className="flex min-w-0 items-center gap-2 text-[13px] font-medium text-ink">
+                  <Bot size={14} className="shrink-0 text-ink-3" aria-hidden />
+                  <span className="truncate">{agent.name}</span>
+                </p>
+                <Chip tone={status.tone}>
+                  <span className={cn('size-1.5 shrink-0 rounded-full', DOT[status.tone])} aria-hidden />
+                  {status.label}
+                </Chip>
+              </div>
+              <p className="mt-1 text-[12px] leading-snug text-ink-2">{agent.does}</p>
+              {status.detail && <p className={cn('mt-1 text-[11px] leading-4', status.tone === 'warn' ? 'text-warn' : 'text-ink-3')}>{status.detail}</p>}
+              <div className="mt-2 flex flex-wrap gap-1">
+                <Chip>{agent.when}</Chip>
+                {next && <Chip tone="info">Próxima: {next}</Chip>}
+                <Chip tone="idle">{agent.tells}</Chip>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="mt-3 text-[11px] leading-4 text-ink-3">
+        Lo que hace cada uno se ve en la app de Claude, en tus tareas programadas. Cuando alguno tiene algo que contarte, te llega una notificación al móvil.
+      </p>
+    </Panel>
   );
 }
 
